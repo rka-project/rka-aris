@@ -6,6 +6,11 @@
 Creates a fresh RKA project and ARIS project dir, drives ARIS's own
 research_wiki.py through the shim the way ARIS skills do, and asserts what
 lands in RKA. Each block below is one behavior; its assertion message names it.
+
+The writing stage stands in for the PI (claim review, a PI decision). Behind the
+RKA gate, where nothing is written as the PI, pass --agent-only to skip it; the
+gate's own end-to-end checks (e2e_litgate.py, e2e_queue.py, gate_integration.py)
+send the PI's acts through the PI listener.
 """
 import argparse
 import json
@@ -99,6 +104,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--api-url", required=True)
     ap.add_argument("--aris-repo", required=True, type=Path)
+    ap.add_argument("--agent-only", action="store_true", help="skip the writing stage, which acts as the PI")
     a = ap.parse_args()
     e = Env(a.api_url.rstrip("/"), a.aris_repo)
     (e.work / ".aris" / "tools").mkdir(parents=True)
@@ -221,7 +227,10 @@ def main():
     run2 = e.ledger()["records"]["exp:exp-002"]["rka"]["run"]
     assert len(e.list(f"/api/execution-audits?target_id={run2}")) == 1, "named target was not bound"
 
-    writing_stage(e)
+    if a.agent_only:
+        print("writing stage skipped (--agent-only: it acts as the PI)")
+    else:
+        writing_stage(e)
     print(e.bridge("status"))
     print(f"E2E PASS  project={e.project}  workdir={e.work}")
 

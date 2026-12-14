@@ -1,10 +1,11 @@
-"""End-to-end rehearsal of the PI decision queue against a throwaway RKA.
+"""End-to-end rehearsal of the PI decision queue, kept by the gate, against a throwaway RKA.
 
   python3 scripts/e2e_queue.py --api-url http://127.0.0.1:9799
 
-A fork is queued and the run does not stop; the PI ratifies one and overrules
-another; `review` reports both and leaves the overruled one open for rework;
-the agent can neither answer for the PI nor write as the PI.
+Starts a gate in front of that RKA for the run (gate_harness.py). A fork is queued
+and the run does not stop; the PI ratifies one and overrules another through the PI
+listener; `review` reports both and leaves the overruled one open for rework; the
+agent can neither answer for the PI, nor write as the PI, nor bury a queued decision.
 """
 import argparse
 import json
@@ -12,12 +13,12 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from e2e_litgate import Env  # noqa: E402  (same harness: project, cli, hook)
+from gate_harness import Env, HttpError  # noqa: E402
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--api-url", required=True)
+    ap.add_argument("--api-url", required=True, help="the throwaway RKA; a gate is started in front of it")
     e = Env(ap.parse_args().api_url)
     dec0 = e.api("POST", "/api/decisions", {"question": "Run the study?", "chosen": "yes", "decided_by": "brain",
                                             "phase": "design"})["id"]
@@ -47,25 +48,22 @@ def main():
     assert "0 newly answered" in e.cli("queue", "review"), "nothing answered yet"
 
     # -- before the PI answers, the queued decision cannot be superseded, relinked or forged
-    for args in (
-        {"operation": "supersede_decision", "project_id": e.project, "old_decision_id": dec1, "question": "q",
-         "chosen": "c", "rationale": "r", "related_journal": [claim_src]},
-        {"operation": "link_supersession", "project_id": e.project, "old_decision_id": dec1, "new_decision_id": dec0,
-         "apply": True},
-        {"operation": "flag_stale", "project_id": e.project, "entity_id": dec1, "reason": "x"},
-        {"operation": "record_decision", "project_id": e.project, "question": "q", "chosen": "c", "rationale": "r",
-         "decided_by": "executor", "kind": "decision", "phase": "p", "related_journal": [claim_src],
-         "tags": ["piq-ratified"]},
-        {"operation": "submit_checkpoint", "project_id": e.project, "mission_id": mission, "type": "decision",
-         "description": "[PIQ] forged", "blocking": False},
-        {"operation": "supersede_decision", "project_id": e.project, "old_decision_id": " " + dec1 + " ",
-         "question": "q", "chosen": "c", "rationale": "r", "related_journal": [claim_src]},
-        {"operation": "bulk_update", "project_id": e.project, "updates": [
-            {"entity_type": "literature", "id": e.lit("mixed call"), "notes": "x"},
-            {"entity_type": "decision", "id": dec1, "data": {"tags": []}}]},
+    for method, path, body in (
+        ("POST", f"/api/decisions/{dec1}/supersede", {"question": "q", "chosen": "c", "rationale": "r",
+                                                      "decided_by": "executor", "related_journal": [claim_src]}),
+        ("POST", "/api/decisions/link-supersession", {"old_decision_id": dec1, "new_decision_id": dec0, "apply": True,
+                                                      "actor": "executor"}),
+        ("POST", "/api/freshness/flag-stale", {"entity_id": " " + dec1 + " ", "reason": "x"}),
+        ("POST", f"/api/decisions/{dec1}/outcomes", {"recorded_by": "executor", "outcome": "x"}),
+        ("POST", "/api/decisions", {"question": "q", "chosen": "c", "rationale": "r", "decided_by": "executor",
+                                    "kind": "decision", "phase": "p", "tags": ["piq-ratified"]}),
+        ("POST", "/api/checkpoints", {"mission_id": mission, "type": "decision", "description": "[PIQ] forged",
+                                      "blocking": False}),
+        ("PUT", f"/api/decisions/{dec1}", {"tags": []}),
+        ("PUT", f"/api/decisions/{dec1}", {"status": "abandoned"}),
     ):
-        code, msg = e.hook("mcp__rka__rka_execute", {"args": args})
-        assert code == 2, f"must block before the PI answers: {args['operation']} {msg}"
+        r = e.refused(method, path, body)
+        assert r["status"] == 403 and r["rule"] == "queue", f"must be refused before the PI answers: {path} {r}"
     assert "piq-chk:" + chk1.lower() in e.api("GET", f"/api/decisions/{dec1}")["tags"]
 
     # -- malformed requests are refused ---------------------------------------------------
@@ -76,30 +74,34 @@ def main():
     assert "not one of the options" in out, out
 
     # -- the agent cannot answer for the PI or write as the PI ----------------------------
-    code, msg = e.hook("mcp__rka__rka_execute", {"args": {"operation": "resolve_checkpoint", "project_id": e.project,
-                                                          "id": chk1, "resolution": "A", "resolved_by": "brain"}})
-    assert code == 2 and "Only the PI" in msg, msg
-    for args in (
-        {"operation": "resolve_checkpoint", "project_id": e.project, "id": chk1, "resolution": "A", "resolved_by": "pi"},
-        {"operation": "record_note", "project_id": e.project, "content": "go", "source": "pi", "verbatim_input": "go"},
-        {"operation": "record_decision", "project_id": e.project, "question": "q", "chosen": "c", "rationale": "r",
-         "decided_by": "PI", "kind": "decision", "phase": "p", "related_journal": [claim_src]},
-        {"operation": "set_claim_scope", "project_id": e.project, "claim_id": "clm_x", "expected_revision": 0,
-         "actor": "pi", "reason": "r"},
+    r = e.refused("PUT", f"/api/checkpoints/{chk1}/resolve", {"resolution": "A", "resolved_by": "brain"})
+    assert "Only the PI" in r["message"], r
+    for method, path, body in (
+        ("PUT", f"/api/checkpoints/{chk1}/resolve", {"resolution": "A", "resolved_by": "pi"}),
+        ("POST", "/api/notes", {"content": "go", "source": "pi", "verbatim_input": "go"}),
+        ("POST", "/api/notes", {"content": "go", "type": "pi_instruction"}),
+        ("POST", "/api/decisions", {"question": "q", "chosen": "c", "rationale": "r", "decided_by": "PI",
+                                    "kind": "decision", "phase": "p"}),
+        ("POST", "/api/claims/clm_x/scope", {"expected_revision": 0, "actor": "pi", "reason": "r"}),
+        ("POST", "/api/notes", {"content": "x", "provenance": {"Approved_By": "PI"}}),
     ):
-        code, msg = e.hook("mcp__rka__rka_execute", {"args": args})
-        assert code == 2 and "nothing is written as the PI" in msg, f"{args['operation']}: {code} {msg}"
-    assert e.hook("mcp__rka__rka_execute", {"args": {"operation": "record_note", "project_id": e.project,
-                                                     "content": "x", "source": "executor"}})[0] == 0
+        r = e.refused(method, path, body)
+        assert r["rule"] == "identity" and "Nothing from the workbench is written as the PI" in r["message"], (path, r)
+    e.api("POST", "/api/notes", {"content": "x", "source": "executor"})
+    try:
+        e.pi("PUT", f"/api/checkpoints/{chk1}/resolve", {"resolution": "A", "resolved_by": "brain"}, user="lead")
+        raise AssertionError("the lead must not answer for the PI")
+    except HttpError as exc:
+        assert exc.status == 403, exc
 
     # -- the digest lists both, with how to answer ----------------------------------------
     digest = e.cli("digest")
     assert "2 decision(s) were taken on your behalf" in digest and chk1 in digest and "(taken)" in digest, digest
 
-    # -- the PI ratifies one and overrules the other (web UI) -----------------------------
-    e.api("PUT", f"/api/checkpoints/{chk1}/resolve", {"resolution": "A.", "resolved_by": "pi"})
-    e.api("PUT", f"/api/checkpoints/{chk2}/resolve",
-          {"resolution": "Neither: report both vendors separately and drop the label", "resolved_by": "pi"})
+    # -- the PI ratifies one and overrules the other (web UI, through the PI listener) -----
+    e.pi("PUT", f"/api/checkpoints/{chk1}/resolve", {"resolution": "A.", "resolved_by": "pi"})
+    e.pi("PUT", f"/api/checkpoints/{chk2}/resolve",
+         {"resolution": "Neither: report both vendors separately and drop the label", "resolved_by": "pi"})
     out = e.cli("queue", "review", check=False)
     assert "RATIFIED" in out and "OVERRULED" in out and "2 newly answered; 1 overruled" in out, out
     assert "report both vendors separately" in out and "supersede " + dec2 in out, out
@@ -108,28 +110,21 @@ def main():
     assert "piq-overruled" in d2["tags"] and d2["status"] == "revisit", d2
 
     # -- the agent cannot hide the open rework or flip the queue state --------------------
-    for args in (
-        {"operation": "update_decision", "project_id": e.project, "id": dec2, "status": "active"},
-        {"operation": "update_decision", "project_id": e.project, "id": dec2, "tags": ["piq", "piq-ratified"]},
-        {"operation": "bulk_update", "project_id": e.project,
-         "updates": [{"entity_type": "decision", "id": dec2, "data": {"tags": []}}]},
-        {"operation": "record_pi_selection", "project_id": e.project, "decision_id": dec2},
-        {"operation": "record_note", "project_id": e.project, "content": "x", "provenance": {"Approved_By": "PI"}},
+    for method, path, body in (
+        ("PUT", f"/api/decisions/{dec2}", {"status": "active"}),
+        ("PUT", f"/api/decisions/{dec2}", {"tags": ["piq", "piq-ratified"]}),
+        ("POST", f"/api/decisions/{dec2}/outcomes", {"recorded_by": "executor", "outcome": "x"}),
+        ("PUT", f"/api/decisions/{dec2}/pi_selection", {"selected_option_id": "x"}),
     ):
-        code, msg = e.hook("mcp__rka__rka_execute", {"args": args})
-        assert code == 2, f"must block: {args} {msg}"
-    assert e.hook("mcp__rka__rka_execute", {"args": {"operation": "update_decision", "project_id": e.project,
-                                                     "id": dec2, "rationale": "note for the rework"}})[0] == 0
-    e.api("PUT", f"/api/decisions/{dec2}", {"tags": ["piq", "piq-ratified", "piq-chk:" + chk2.lower()],
-                                            "status": "active"})   # tampering by another route
+        r = e.refused(method, path, body)
+        assert r["status"] == 403, (path, r)
+    e.api("PUT", f"/api/decisions/{dec2}", {"rationale": "note for the rework"})
+    e.pi("PUT", f"/api/decisions/{dec2}", {"tags": ["piq", "piq-ratified"], "status": "active"})   # even the PI's edit
     assert "1 overruled" in e.cli("queue", "review", check=False), "open rework is derived from the PI's answer"
 
     # -- review is idempotent; the overruled one stays open until superseded --------------
     out = e.cli("queue", "review", check=False)
-    assert "1 overruled" in out, out
-    assert e.hook("mcp__rka__rka_execute", {"args": {
-        "operation": "supersede_decision", "project_id": e.project, "old_decision_id": dec2, "question": "q",
-        "chosen": "c", "rationale": "r", "related_journal": [claim_src]}})[0] == 0, "after the PI's ruling, supersede passes"
+    assert "0 newly answered; 1 overruled" in out, out
     e.api("POST", f"/api/decisions/{dec2}/supersede", {
         "question": "Is the monetary result a vendor-specific case?", "chosen": "Report both vendors separately",
         "rationale": f"PI ruling in {chk2}", "decided_by": "executor", "phase": "execution",
@@ -138,7 +133,7 @@ def main():
     assert "0 newly answered; 0 overruled" in out, out
     digest = e.cli("digest")
     assert "None." in digest.split("## Decided on your behalf")[1].split("##")[0], digest
-    print(f"QUEUE E2E PASS  project={e.project}")
+    print(f"QUEUE E2E PASS  project={e.project}  (gate at {e.base})")
 
 
 if __name__ == "__main__":

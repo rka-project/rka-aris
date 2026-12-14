@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Inside the workbench: check every tool is present and wired, then run the
-# bridge end-to-end suite against this workbench's RKA.
+# bridge end-to-end suite against this workbench's RKA, through the gate.
+# The suite runs as the agent (--agent-only): nothing here can act as the PI.
+# The gate's own end-to-end checks, which need the PI listener, run on the host
+# (scripts/gate_integration.py).
 #   bin/workbench run bash /opt/rka-aris-bridge/scripts/workbench_check.sh [--no-e2e]
 set -uo pipefail
 fail=0
@@ -21,7 +24,8 @@ check "aris helper"          python3 /opt/aris/tools/research_wiki.py --help
 check "aris repo pointer"    cat "$HOME/.aris/repo"
 check "edwin hu: writing only" sh -c "test -f /opt/edwinhu-writing/PROVENANCE.md && ! test -e /opt/refs && ls /opt/edwinhu-writing/skills | tr '\n' ' '"
 check "edwin prose-audit runs" python3 /opt/edwinhu-writing/scripts/prose-audit.py --help
-check "fulltext gate hook"     sh -c "test \"\$(stat -c %U /etc/claude-code/managed-settings.json)\" = root && ! test -w /etc/claude-code/managed-settings.json && grep -c rka-aris-hook /etc/claude-code/managed-settings.json"
+check "bash hook (managed)"    sh -c "test \"\$(stat -c %U /etc/claude-code/managed-settings.json)\" = root && ! test -w /etc/claude-code/managed-settings.json && grep -c rka-aris-hook /etc/claude-code/managed-settings.json"
+check "gate refuses pi writes" sh -c "test \"\$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{\"content\":\"x\",\"source\":\"pi\"}' \"\$RKA_API_URL/api/notes\")\" = 403 && echo 403"
 check "claude reads managed path" sh -c "b=\$(readlink -f \$(command -v claude)); grep -qa '/etc/claude-code' \$b && grep -qa 'managed-settings.json' \$b && echo 'binary reads /etc/claude-code/managed-settings.json'"
 check "pdf text extraction"    sh -c "command -v pdftotext && python3 -c 'import pypdf'"
 check "mcp: rka + codex"     python3 -c "import json,os; s=json.load(open(os.path.expanduser('~/.claude.json')))['mcpServers']; assert {'rka','codex'} <= set(s), s; print(sorted(s))"
@@ -37,9 +41,7 @@ check "skills linked"        sh -c "ls $HOME/.claude/skills | wc -l"
 check "no allowed-tools in K-Dense" sh -c "! grep -l '^allowed-tools:' /opt/skills/kdense/*/SKILL.md"
 
 if [ "${1:-}" != "--no-e2e" ]; then
-  echo "--- bridge e2e against $RKA_API_URL"
-  if python3 /opt/rka-aris-bridge/scripts/e2e.py --api-url "$RKA_API_URL" --aris-repo /opt/aris | tail -2; then :; else fail=1; fi
-  echo "--- full-text gate e2e against $RKA_API_URL"
-  if python3 /opt/rka-aris-bridge/scripts/e2e_litgate.py --api-url "$RKA_API_URL" | tail -1; then :; else fail=1; fi
+  echo "--- bridge e2e against $RKA_API_URL (as the agent)"
+  if python3 /opt/rka-aris-bridge/scripts/e2e.py --api-url "$RKA_API_URL" --aris-repo /opt/aris --agent-only | tail -2; then :; else fail=1; fi
 fi
 [ "$fail" = 0 ] && echo "WORKBENCH CHECK PASS" || { echo "WORKBENCH CHECK FAIL"; exit 1; }

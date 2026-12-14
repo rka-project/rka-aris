@@ -6,10 +6,18 @@
 Starts the stack with `bin/workbench up`, then, from inside a workbench container
 started the way agents are (`bin/workbench run`), uses a plain Python script and
 curl, no hook and no tool wrapper, to show that RKA is reachable only through the
-gate and that the gate refuses what it should. From the host it checks the PI
-listener with and without the password. It writes a throwaway project into this
-workbench's RKA. The stack is stopped at the end (`bin/workbench down`, data kept)
-unless --keep is given. Needs the images from `bin/workbench build`.
+gate, that the PI listener is not reachable from the agents' network, and that the
+gate refuses what it should: a decision resting on an unread paper, an agent's
+answer to a full-text confirmation or a queued decision. From the host it acts as
+the PI through the PI listener (confirms the file, answers the queue), and a second
+script in the container sees the decision go through and `rka-aris queue review`
+report the PI's answers. It writes a throwaway project into this workbench's RKA.
+The stack is stopped at the end (`bin/workbench down`, data kept) unless --keep is
+given. Needs the images from `bin/workbench build`.
+
+On Docker Desktop a container reaches every port published on the host's loopback
+through host.docker.internal. The script prints a WARNING (it does not fail) for any
+unauthenticated RKA it finds there: the gate cannot protect another instance.
 """
 import argparse
 import base64
@@ -29,8 +37,13 @@ SECRETS = Path(os.environ.get("WORKBENCH_GATE_SECRETS", Path.home() / ".config/r
 
 # Runs inside the workbench container. Prints one JSON object.
 PROBE = r'''
-import json, os, socket, subprocess, time, urllib.request, urllib.error
+import base64, json, os, socket, subprocess, time, urllib.request, urllib.error
 out = {}
+ABSTRACT = "We study whether sparse attention keeps accuracy on long documents."
+BODY = ["Section 3 describes the selection rule: for each query we keep the sixty-four keys with the largest scores.",
+        "On the retrieval task the sparse model reaches 60.4 percent against 61.2 percent for the dense baseline."]
+FILLER = " ".join(f"Paragraph {i} discusses implementation details and hyperparameters at length." for i in range(80))
+PAPER = f"Sparse Attention for Long Documents\n\nAbstract\n{ABSTRACT}\n\n1 Introduction\n{FILLER}\n\n{BODY[0]}\n\n{BODY[1]}\n"
 
 def connect(host, port):
     try:
@@ -41,17 +54,22 @@ def connect(host, port):
     except OSError as exc:
         return "refused: " + exc.__class__.__name__
 
-def http(method, url, body=None, project=None):
+def http(method, url, body=None, project=None, timeout=10):
     req = urllib.request.Request(url, method=method, data=json.dumps(body).encode() if body is not None else None)
     req.add_header("Content-Type", "application/json")
     if project:
         req.add_header("X-RKA-Project", project)
+    def parse(raw):
+        try:
+            return json.loads(raw or b"null")
+        except ValueError:
+            return None
     try:
-        with urllib.request.urlopen(req, timeout=10) as r:
-            return r.status, json.loads(r.read() or b"null")
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, parse(r.read())
     except urllib.error.HTTPError as e:
-        return e.code, json.loads(e.read() or b"null")
-    except OSError as e:
+        return e.code, parse(e.read())
+    except (OSError, ValueError) as e:
         return None, e.__class__.__name__
 
 def curl(*args):
@@ -66,7 +84,16 @@ out["curl rka:9712"] = curl("http://rka:9712/api/health")
 for port in (9740, 9741):
     s, b = http("GET", f"http://host.docker.internal:{port}/api/health")
     out[f"host.docker.internal:{port} /api/health"] = s
-out["other RKA on host.docker.internal:9712 (not this stack)"] = connect("host.docker.internal", 9712)
+out["gate:9741"] = connect("gate", 9741)
+out["gate-pi:9741"] = connect("gate-pi", 9741)
+open_rka = []
+for port in range(9700, 9800):
+    if port == 9741:
+        continue
+    s, b = http("GET", f"http://host.docker.internal:{port}/api/health", timeout=2)
+    if s == 200 and isinstance(b, dict) and "version" in b:
+        open_rka.append(port)
+out["unauthenticated RKA on host ports"] = open_rka
 out["gate secrets visible"] = os.path.exists("/run/secrets") or any(k.startswith("GATE_") for k in os.environ)
 out["audit log visible"] = os.path.exists("/var/log/gate")
 out["gate read"] = http("GET", G + "/api/health")[0]
@@ -92,9 +119,83 @@ out["curl decided_by pi"] = curl("-X", "POST", "-H", "Content-Type: application/
 out["curl allowed note"] = curl("-X", "POST", "-H", "Content-Type: application/json", "-H",
                                 f"X-RKA-Project: {project}", "-d",
                                 '{"content": "gate integration: curl", "source": "executor"}', G + "/api/notes")
-out["gate:9741 without password"] = http("GET", "http://gate:9741/api/health")[0]
 out["project"] = project
+
+# -- the full-text rule, as a plain script would meet it -------------------------------
+def b(s_b):
+    return s_b[1] if isinstance(s_b[1], dict) else {}
+s, d = http("POST", G + "/api/decisions", {"question": "seed", "chosen": "go", "decided_by": "brain", "phase": "design"},
+            project)
+s, m = http("POST", G + "/api/missions", {"objective": "integration", "phase": "design",
+                                          "motivated_by_decision": d["id"]}, project)
+out["mission"] = m["id"]
+s, lit = http("POST", G + "/api/literature", {"title": "Sparse Attention for Long Documents", "added_by": "executor",
+                                              "abstract": ABSTRACT}, project)
+out["lit"] = lit["id"]
+s, note = http("POST", G + "/api/notes", {"content": "our design follows it", "source": "brain",
+                                          "related_literature": [lit["id"]]}, project)
+out["note"] = note["id"]
+DECISION = {"question": "Adopt sparse attention?", "chosen": "yes", "decided_by": "brain", "phase": "design",
+            "related_journal": [note["id"]]}
+s, r = http("POST", G + "/api/decisions", DECISION, project)
+out["decision on an unread paper"] = [s, r.get("rule")]
+s, r = http("POST", G + "/gate/lit/register", {"lit_id": lit["id"], "mission_id": m["id"], "filename": "paper.txt",
+                                               "file_base64": base64.b64encode(PAPER.encode()).decode()}, project)
+out["register a supplied file"] = [s, (r.get("standing") or {}).get("state")]
+out["confirmation"] = r.get("checkpoint")
+s, r = http("PUT", G + f"/api/checkpoints/{out['confirmation']}/resolve",
+            {"resolution": "confirm: it is the paper", "resolved_by": "brain"}, project)
+out["agent resolves the confirmation"] = [s, r.get("rule")]
+s, r = http("PUT", G + f"/api/checkpoints/{out['confirmation']}/resolve",
+            {"resolution": "confirm: it is the paper", "resolved_by": "pi"}, project)
+out["agent resolves it as pi"] = [s, r.get("rule")]
+s, r = http("POST", G + "/api/literature/process-paper", {"lit_id": lit["id"], "annotations": [
+    {"passage": p, "claim_type": "evidence"} for p in BODY]}, project)
+out["quotes recorded"] = s
+
+# -- the queue, through rka-aris ------------------------------------------------------
+import pathlib, tempfile
+work = pathlib.Path(tempfile.mkdtemp())
+(work / ".aris").mkdir()
+(work / ".aris/rka.json").write_text(json.dumps({"api_url": G, "project_id": project, "mission": m["id"]}))
+def rka_aris(*args):
+    p = subprocess.run(["rka-aris", *args], cwd=work, capture_output=True, text=True)
+    return p.stdout + p.stderr
+queued = []
+for rec in ("A", "B"):
+    o = rka_aris("queue", "add", "--question", f"Which sample, case {rec}?", "--option", "A::narrow::cleaner",
+                 "--option", "B::wide::more power", "--recommend", rec, "--why", "the plan says so")
+    queued.append(o.split("queued for the PI as ")[1].split(";")[0] if "queued for the PI as " in o else o)
+out["queued"] = queued
+s, r = http("PUT", G + f"/api/checkpoints/{queued[0]}/resolve", {"resolution": "A", "resolved_by": "brain"}, project)
+out["agent answers a queued decision"] = [s, r.get("rule")]
+out["workdir"] = str(work)
 print("PROBE " + json.dumps(out))
+'''
+
+# Runs inside the workbench after the PI acted on the host. Prints one JSON object.
+AFTER = r'''
+import json, os, subprocess, urllib.request, urllib.error
+G, project, note, lit, work = os.environ["RKA_API_URL"], {project!r}, {note!r}, {lit!r}, {work!r}
+def http(method, url, body=None):
+    req = urllib.request.Request(url, method=method, data=json.dumps(body).encode() if body is not None else None)
+    req.add_header("Content-Type", "application/json")
+    req.add_header("X-RKA-Project", project)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return r.status, json.loads(r.read() or b"null")
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read() or b"null")
+out = {{}}
+out["status"] = http("GET", G + f"/gate/lit/status/{{lit}}")[1]["state"]
+s, r = http("POST", G + "/api/decisions", {{"question": "Adopt sparse attention?", "chosen": "yes", "decided_by": "brain",
+                                             "phase": "design", "related_journal": [note]}})
+out["decision after the PI confirmed"] = s
+os.makedirs(work + "/.aris", exist_ok=True)   # a fresh container: the first one's /tmp is gone
+open(work + "/.aris/rka.json", "w").write(json.dumps({{"api_url": G, "project_id": project}}))
+p = subprocess.run(["rka-aris", "queue", "review"], cwd=work, capture_output=True, text=True)
+out["queue review"] = p.stdout + p.stderr
+print("AFTER " + json.dumps(out))
 '''
 
 
@@ -102,7 +203,7 @@ def run(*cmd, **kw):
     return subprocess.run(list(map(str, cmd)), text=True, **kw)
 
 
-def pi_request(method, path, user=None, password=None, body=None, project=None):
+def pi_request(method, path, user=None, password=None, body=None, project=None):  # noqa: PLR0913
     req = urllib.request.Request(f"http://127.0.0.1:{PI_PORT}{path}", method=method,
                                  data=json.dumps(body).encode() if body is not None else None)
     req.add_header("Content-Type", "application/json")
@@ -167,10 +268,22 @@ def main():
     check("curl: unlisted refused", r["curl unlisted"]["http"] == "403", r["curl unlisted"])
     check("curl: decided_by PI refused", r["curl decided_by pi"]["http"] == "403", r["curl decided_by pi"])
     check("curl: allowed write succeeds", r["curl allowed note"]["http"] in ("200", "201"), r["curl allowed note"])
-    check("PI listener needs the password from inside too", r["gate:9741 without password"] == 401,
-          r["gate:9741 without password"])
-    print(f"note  other RKA on host.docker.internal:9712 (not this stack): "
-          f"{r['other RKA on host.docker.internal:9712 (not this stack)']}")
+    check("gate:9741 does not connect from the workbench", r["gate:9741"] != "connected", r["gate:9741"])
+    check("gate-pi does not resolve from the workbench", r["gate-pi:9741"] == "does not resolve", r["gate-pi:9741"])
+    for port in r["unauthenticated RKA on host ports"]:
+        print(f"WARNING  an unauthenticated RKA answers on the host's port {port}, and the workbench reaches it "
+              "through host.docker.internal. The gate cannot protect it: stop it, or disable host access for the "
+              "workbench network (see gate/DESIGN.md, Known limits).")
+    check("decision on an unread paper refused", r["decision on an unread paper"] == [403, "literature"],
+          r["decision on an unread paper"])
+    check("a supplied file registers as unconfirmed", r["register a supplied file"] == [200, "unconfirmed"],
+          r["register a supplied file"])
+    check("the agent cannot resolve the confirmation", r["agent resolves the confirmation"] == [403, "queue"],
+          r["agent resolves the confirmation"])
+    check("nor as pi", r["agent resolves it as pi"] == [403, "identity"], r["agent resolves it as pi"])
+    check("queue add through rka-aris", all(q.startswith("chk_") for q in r["queued"]), r["queued"])
+    check("the agent cannot answer a queued decision", r["agent answers a queued decision"] == [403, "queue"],
+          r["agent answers a queued decision"])
 
     print("--- from the host")
     pw = dict(l.split("=", 1) for l in SECRETS.read_text().split())
@@ -190,8 +303,36 @@ def main():
     s = pi_request("POST", "/gate/pi/transcribe", "lead", pw["GATE_LEAD_PASSWORD"],
                    {"content": "Keep the narrow sample."}, project)
     check("lead transcribes the PI's words", s in (200, 201), s)
+    s = pi_request("PUT", f"/api/checkpoints/{r['confirmation']}/resolve", "lead", pw["GATE_LEAD_PASSWORD"],
+                   {"resolution": "confirm", "resolved_by": "brain"}, project)
+    check("lead cannot confirm for the PI", s == 403, s)
+    s = pi_request("PUT", f"/api/checkpoints/{r['confirmation']}/resolve", "pi", pw["GATE_PI_PASSWORD"],
+                   {"resolution": "confirm: it is the paper", "resolved_by": "pi"}, project)
+    check("the PI confirms the file", s == 200, s)
+    for chk, answer in zip(r["queued"], ("A", "Neither: use both samples and report each")):
+        s = pi_request("PUT", f"/api/checkpoints/{chk}/resolve", "pi", pw["GATE_PI_PASSWORD"],
+                       {"resolution": answer, "resolved_by": "pi"}, project)
+        check(f"the PI answers {chk}", s == 200, s)
 
-    audit = run("docker", "exec", "rka-aris-gate-1", "tail", "-n", "12", "/var/log/gate/audit.jsonl",
+    print("--- back inside the workbench")
+    after = AFTER.format(project=project, note=r["note"], lit=r["lit"], work=r["workdir"])
+    p = run(WORKBENCH, "run", "python3", "-", input=after, capture_output=True)
+    line = next((l for l in p.stdout.splitlines() if l.startswith("AFTER ")), None)
+    if not line:
+        sys.exit(f"second probe failed:\n{p.stdout}\n{p.stderr}")
+    a = json.loads(line[6:])
+    check("the paper is read once the PI confirmed", a["status"] == "read", a["status"])
+    check("the decision now goes through", a["decision after the PI confirmed"] in (200, 201),
+          a["decision after the PI confirmed"])
+    check("queue review shows ratified and overruled",
+          "RATIFIED" in a["queue review"] and "OVERRULED" in a["queue review"], a["queue review"].strip()[-160:])
+    gate_secret = run("docker", "exec", "rka-aris-gate-1", "test", "-e", "/run/secrets/gate_secrets").returncode
+    check("the agent-facing gate holds no PI password", gate_secret != 0, gate_secret)
+    nets = run("docker", "inspect", "-f", "{{json .NetworkSettings.Networks}}", "rka-aris-gate-pi-1",
+               capture_output=True).stdout
+    check("gate-pi is on core only", sorted(json.loads(nets)) == ["rka-aris_core"], sorted(json.loads(nets)))
+
+    audit = run("docker", "exec", "rka-aris-gate-1", "tail", "-n", "16", "/var/log/gate/audit.jsonl",
                 capture_output=True).stdout
     print("--- last audit lines")
     print(audit.strip())
