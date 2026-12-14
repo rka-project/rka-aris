@@ -1,6 +1,6 @@
 # Track: ML / security conference paper
 
-For ARIS-native work (e.g. detectability, sat-edge, hyperscalar). ARIS runs the
+For ARIS-native work. ARIS runs the
 experiments and the bridge has already synced them into RKA.
 
 | # | Stage | Run | Reads from RKA | Writes to RKA | PI decision |
