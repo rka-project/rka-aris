@@ -1,0 +1,111 @@
+# One round of an empirical paper, in seven steps. Copy this directory to
+# <project>/.aris/rounds/<round>/, set [vars], and write the round's own tasks
+# into the step files where they say TASKS. Start it with
+#   bin/workbench round start <project folder in the container> <round>
+#
+# A check is `run = [...]` (must exit 0, run from the project root) or
+# `file = "..."` (must exist and not be empty); {{name}} takes a [vars] value,
+# {{round_dir}} this directory. The runner shows every check to
+# the agent in its brief and runs them itself when the step reports.
+
+profile = "researcher"
+# model = "claude-fable-5-2"      # default: the workbench's configured model
+
+[vars]
+rka_project = "prj_..."
+reviewer_model = "gpt-6.3-astra"
+venue = "jae"
+paper_type = "empirical"
+manuscript = "manuscript/main.tex"
+build_dir = "manuscript/output/ROUND"     # set to this round's output folder
+
+[[step]]
+id = "1-design"
+brief = "1-design.md"
+  [[step.check]]
+  name = "plans registered in RKA before any run"
+  run = ["rka-aris", "check", "plans", "{{round_dir}}/plans"]
+  [[step.check]]
+  name = "every design-review finding has a disposition"
+  run = ["rka-aris", "check", "dispositions", "--findings", "{{round_dir}}/design_review/findings.json", "--responses", "{{round_dir}}/design_review/responses.json"]
+  [[step.check]]
+  name = "step report"
+  file = "{{round_dir}}/reports/1-design.md"
+
+[[step]]
+id = "2-analysis"
+brief = "2-analysis.md"
+  [[step.check]]
+  name = "plans unchanged since registration"
+  run = ["rka-aris", "check", "plans", "{{round_dir}}/plans"]
+  [[step.check]]
+  name = "every experiment finished, failures explained"
+  run = ["rka-aris", "check", "experiments", "{{round_dir}}/plans"]
+  [[step.check]]
+  name = "step report"
+  file = "{{round_dir}}/reports/2-analysis.md"
+
+[[step]]
+id = "3-claims"
+brief = "3-claims.md"
+  [[step.check]]
+  name = "claim ledger rendered"
+  file = "{{round_dir}}/ledger/claims.md"
+  [[step.check]]
+  name = "no judgment rests on unread literature"
+  run = ["rka-aris", "lit", "audit"]
+  [[step.check]]
+  name = "step report"
+  file = "{{round_dir}}/reports/3-claims.md"
+
+[[step]]
+id = "4-writing"
+brief = "4-writing.md"
+  [[step.check]]
+  name = "venue scan has no blocking finding"
+  run = ["rka-aris", "check", "scan", "{{manuscript}}", "--venue", "{{venue}}", "--paper-type", "{{paper_type}}"]
+  [[step.check]]
+  name = "step report"
+  file = "{{round_dir}}/reports/4-writing.md"
+
+[[step]]
+id = "5-audit"
+brief = "5-audit.md"
+  [[step.check]]
+  name = "claim audit: graded exit"
+  run = ["rka-aris", "check", "audit", "--findings", "{{round_dir}}/audit/claims.json", "--responses", "{{round_dir}}/audit/responses.json"]
+  [[step.check]]
+  name = "citation audit: graded exit"
+  run = ["rka-aris", "check", "audit", "--findings", "{{round_dir}}/audit/citations.json", "--responses", "{{round_dir}}/audit/responses.json"]
+  [[step.check]]
+  name = "step report"
+  file = "{{round_dir}}/reports/5-audit.md"
+
+[[step]]
+id = "6-review"
+brief = "6-review.md"
+  [[step.check]]
+  name = "every referee point has a disposition"
+  run = ["rka-aris", "check", "dispositions", "--findings", "{{round_dir}}/review/points.json", "--responses", "{{round_dir}}/review/responses.json"]
+  [[step.check]]
+  name = "step report"
+  file = "{{round_dir}}/reports/6-review.md"
+
+[[step]]
+id = "7-closeout"
+brief = "7-closeout.md"
+  [[step.check]]
+  name = "no judgment rests on unread literature"
+  run = ["rka-aris", "lit", "audit"]
+  [[step.check]]
+  name = "RKA in sync with the project files"
+  run = ["rka-aris", "sync"]
+  [[step.check]]
+  name = "PDF built"
+  file = "{{build_dir}}/main.pdf"
+  [[step.check]]
+  name = "PI digest written"
+  file = "{{round_dir}}/PI_DIGEST.md"
+  [[step.check]]
+  name = "step report"
+  file = "{{round_dir}}/reports/7-closeout.md"

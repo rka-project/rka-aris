@@ -1,0 +1,101 @@
+# Research workbench. Use bin/workbench, which adds your folder map
+# (folders.map) as an extra compose file; plain `docker compose` works too but
+# mounts no project folders.
+#
+# Three services:
+#   rka, rka-worker  this workbench's own RKA Core, built from the public
+#                    rka-core repository at a pinned commit; own data volume,
+#                    web UI on 127.0.0.1:9740 (WORKBENCH_RKA_PORT)
+#   workbench        Claude Code + Codex + ARIS (this repository) + bridge + writing skills
+#
+# The build context of `workbench` is the repository root, so the image carries
+# this repository's own ARIS files.
+name: rka-aris
+
+x-rka-build: &rka-build
+  context: https://github.com/rka-project/rka-core.git#d0952053a45411760244cd4a473f341bc360582c
+
+x-rka-env: &rka-env
+  RKA_EMBEDDINGS_ENABLED: "true"
+  OMP_NUM_THREADS: "2"
+  TOKENIZERS_PARALLELISM: "false"
+  RKA_EMBEDDING_THREADS: "2"
+  RKA_EMBEDDING_CACHE_DIR: /data/fastembed_cache
+  # RKA's own integrations (search_semantic_scholar, link_literature_to_zotero);
+  # values come from bin/workbench (creds.allow), empty under plain compose.
+  SEMANTIC_SCHOLAR_API_KEY: ${SEMANTIC_SCHOLAR_API_KEY:-}
+  ZOTERO_API_KEY: ${ZOTERO_API_KEY:-}
+  ZOTERO_LIBRARY_ID: ${ZOTERO_LIBRARY_ID:-}
+  ZOTERO_LIBRARY_TYPE: ${ZOTERO_LIBRARY_TYPE:-}
+
+services:
+  rka:
+    build: *rka-build
+    image: ${RKA_IMAGE:-rka-core:3.1.0-d095205}
+    volumes:
+      # server and worker share one named volume (RKA's sqlite-vec lock lives in /data)
+      - rka-data:/data
+    environment: *rka-env
+    ports:
+      - "127.0.0.1:${WORKBENCH_RKA_PORT:-9740}:9712"
+    mem_limit: ${RKA_SERVER_MEM_LIMIT:-2g}
+    restart: unless-stopped
+
+  rka-worker:
+    build: *rka-build
+    image: ${RKA_IMAGE:-rka-core:3.1.0-d095205}
+    command: ["rka", "worker"]
+    healthcheck:
+      disable: true
+    volumes:
+      - rka-data:/data
+    environment: *rka-env
+    mem_limit: ${RKA_WORKER_MEM_LIMIT:-4g}
+    stop_grace_period: 30s
+    depends_on:
+      - rka
+    restart: unless-stopped
+
+  workbench:
+    build:
+      context: ..
+      dockerfile: workbench/docker/workbench/Dockerfile
+      args:
+        RKA_IMAGE: ${RKA_IMAGE:-rka-core:3.1.0-d095205}
+        WITH_LATEX: ${WITH_LATEX:-1}
+    image: rka-aris-workbench:latest
+    profiles: [cli]           # started on demand by `bin/workbench shell|claude|codex|run`
+    stdin_open: true
+    tty: true
+    init: false               # the image runs tini itself
+    healthcheck:
+      disable: true           # inherited from the RKA base image; no server runs here
+    environment:
+      RKA_API_URL: http://rka:9712
+      # no claude.ai connectors in the container (managed settings also disable them
+      # and the PI's synced plugins)
+      ENABLE_CLAUDEAI_MCP_SERVERS: "false"
+      # optional: Gateway Tools marketplace (git URL); unset skips the install
+      GATEWAY_MARKETPLACE_URL: ${GATEWAY_MARKETPLACE_URL:-}
+      # optional: an API key instead of an interactive login
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      # research credentials, allowlisted in creds.allow and loaded by bin/workbench
+      SEC_EDGAR_USER_AGENT: ${SEC_EDGAR_USER_AGENT:-}
+      SEMANTIC_SCHOLAR_API_KEY: ${SEMANTIC_SCHOLAR_API_KEY:-}
+      ZOTERO_API_KEY: ${ZOTERO_API_KEY:-}
+      ZOTERO_LIBRARY_ID: ${ZOTERO_LIBRARY_ID:-}
+      ZOTERO_LIBRARY_TYPE: ${ZOTERO_LIBRARY_TYPE:-}
+      CORE_API_KEY: ${PAPER_SEARCH_MCP_CORE_API_KEY:-}
+      FRED_API_KEY: ${FRED_API_KEY:-}
+    volumes:
+      # logins and settings for Claude Code and Codex survive container restarts
+      - home:/home/researcher
+    depends_on:
+      rka:
+        condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+volumes:
+  rka-data:
+  home:

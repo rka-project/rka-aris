@@ -1,0 +1,40 @@
+{
+ "schema_candidates": [],
+ "schemas": [
+  "comp"
+ ],
+ "columns": {
+  "comp.funda": [
+   "llc",
+   "llt",
+   "lllt",
+   "lol",
+   "lol2",
+   "lolt",
+   "lolc",
+   "rou",
+   "roua",
+   "rouant",
+   "rouas",
+   "xrenta",
+   "mrcte",
+   "llrou",
+   "lse",
+   "dclo",
+   "dcpstk",
+   "xrd",
+   "xsga",
+   "txdb"
+  ],
+  "comp.fundq": [
+   "llcq",
+   "lltq",
+   "llltq",
+   "lolq",
+   "rouq",
+   "rouantq",
+   "xrdq",
+   "xsgaq"
+  ]
+ }
+}

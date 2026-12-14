@@ -1,0 +1,18 @@
+# Credentials the workbench may pass on, by name only. bin/workbench reads these
+# names from the PI's credentials file ($WORKBENCH_CREDS_FILE, default
+# ~/.config/rka-aris/creds.env) and exports them for compose. The file is never copied or mounted, values are
+# never printed. Anything not listed here (LLM keys, GitHub, WRDS, ...) stays out.
+#
+# Which container receives a name is fixed in compose.yaml: RKA's own
+# integrations (Semantic Scholar search, Zotero linking) run in the rka and
+# rka-worker containers; everything the agents call runs in the workbench.
+# WRDS is never listed: the workbench reaches WRDS only through the Gateway Tools
+# plugin (personal-gateway MCP), per the PI's WRDS policy.
+
+SEC_EDGAR_USER_AGENT
+SEMANTIC_SCHOLAR_API_KEY
+ZOTERO_API_KEY
+ZOTERO_LIBRARY_ID
+ZOTERO_LIBRARY_TYPE
+PAPER_SEARCH_MCP_CORE_API_KEY
+FRED_API_KEY

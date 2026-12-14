@@ -1,0 +1,10 @@
+{
+ "schema_candidates": [],
+ "schemas": ["wrdssec"],
+ "columns": {
+  "wrdssec.wrds_forms": ["cik", "fdate", "form", "accession", "coname", "wrdsfname", "fname", "secadate", "rdate", "fsize", "doccount", "secpdate"],
+  "wrdssec.wciklink_gvkey": ["cik", "gvkey", "source", "coname", "conm", "fdate", "ldate", "fndate", "lndate", "datadate1", "datadate2", "firstdate", "lastdate", "start_date", "end_date", "sdate", "edate", "linkdt", "linkenddt", "date1", "date2", "begdate", "enddate", "flag", "n10k", "n10k_comp"],
+  "wrdssec.wciklink_names": ["cik", "coname", "fdate", "ldate", "fndate", "lndate", "sic", "state"],
+  "wrdssec.wciklink_cusip": ["cik", "cusip", "cusip8", "fdate", "ldate", "validated", "source"]
+ }
+}

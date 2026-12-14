@@ -1,0 +1,18 @@
+# What a research step's agent may use. The runner passes allowed_tools as
+# --allowedTools and adds env to the agent's environment.
+allowed_tools = [
+  "Read", "Write", "Edit", "Glob", "Grep", "Bash", "WebSearch", "WebFetch", "Skill", "Task", "Agent", "TodoWrite",
+  "mcp__rka__rka_query", "mcp__rka__rka_describe", "mcp__rka__rka_read_skill", "mcp__rka__rka_list_skills", "mcp__rka__rka_execute",
+  "mcp__codex__codex", "mcp__codex__codex-reply",
+  "mcp__plugin_gateway-tools_personal-gateway__wrds_status",
+  "mcp__plugin_gateway-tools_personal-gateway__wrds_export",
+  "mcp__plugin_gateway-tools_personal-gateway__fred_observations",
+  "mcp__plugin_gateway-tools_personal-gateway__semantic_search",
+  "mcp__plugin_gateway-tools_personal-gateway__paper_access",
+  "mcp__plugin_gateway-tools_personal-gateway__paper_download",
+  "mcp__plugin_gateway-tools_personal-gateway__pmc_open_text",
+]
+
+[env]
+# background tasks of a headless session are not ended when the turn would end
+CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS = "0"

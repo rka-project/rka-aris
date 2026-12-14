@@ -1,0 +1,25 @@
+# ARIS skills linked for empirical (archival, no GPU) projects. One name per line.
+# The orchestrators (research-pipeline, paper-writing, idea-discovery, experiment-bridge)
+# are left out on purpose: they are built around GPU deployment and ML venues, and the
+# workbench drives the leaf skills itself.
+research-lit
+novelty-check
+idea-creator
+research-review
+research-refine
+experiment-plan
+analyze-results
+experiment-audit
+result-to-claim
+auto-review-loop
+kill-argument
+paper-plan
+paper-write
+paper-compile
+paper-figure
+paper-claim-audit
+citation-audit
+auto-paper-improvement-loop
+research-wiki
+semantic-scholar
+openalex

@@ -1,0 +1,3 @@
+#!/bin/sh
+# rka-aris: the bridge CLI (sync, lit, queue, digest, round, job, check).
+PYTHONPATH="/opt/rka-aris-bridge${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m rka_aris_bridge "$@"

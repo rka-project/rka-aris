@@ -1,0 +1,8 @@
+# Local to each machine
+folders.map
+.compose.folders.yaml
+
+__pycache__/
+.DS_Store
+._*
+.aris/

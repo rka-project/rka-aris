@@ -1,0 +1,3 @@
+# Copy to folders.map and edit. One line per host folder: <host path> <container path> [rw|ro]
+# ~/projects/my-paper   /work/my-paper   rw
+# ~/Zotero              /work/zotero     ro
