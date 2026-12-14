@@ -195,7 +195,10 @@ def project_of(headers, query: str) -> str:
     asked = [v for k, v in urllib.parse.parse_qsl(query, keep_blank_values=True) if k == "project_id"]
     if len(given) > 1 or len(asked) > 1:
         raise Refusal(400, "project", "Name the project once (one X-RKA-Project header, at most one project_id).")
-    return ((given[0] if given else "") or (asked[0] if asked else "")).strip()
+    header, param = (given[0] if given else "").strip(), (asked[0] if asked else "").strip()
+    if header and param and header != param:
+        raise Refusal(400, "project", "The X-RKA-Project header and ?project_id= name different projects.")
+    return header or param
 
 
 class Write:

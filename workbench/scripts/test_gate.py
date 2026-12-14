@@ -418,6 +418,7 @@ class FakeRka:
                 body = json.loads(raw) if raw else None
                 if self.command != "GET":
                     outer.writes.append((self.command, path, body, dict(self.headers)))
+                outer.project = self.headers.get("X-RKA-Project")
                 status, out = outer.route(self.command, path, params, body)
                 data = json.dumps(out).encode()
                 self.send_response(status)
@@ -469,12 +470,15 @@ class FakeRka:
             return 200, rows[int(params.get("offset", 0)):][:int(params.get("limit", 50))]
         if kind and method == "GET" and len(p) == 2:
             rec = self.t[kind].get(p[1])
+            if rec and rec.get("_project") not in (None, getattr(self, "project", None)):
+                rec = None                           # another project's record
             return (200, rec) if rec else (404, {"detail": "not found"})
         if kind and method == "POST" and len(p) == 1:
             prefix = {"literature": "lit", "notes": "jrn", "decisions": "dec", "claims": "clm", "clusters": "cl",
                       "checkpoints": "chk", "sources": "src"}[kind]
             rec = self.new(kind, prefix, **({"status": "open"} if kind == "checkpoints" else
-                                            {"status": "active"} if kind == "decisions" else {}), **body)
+                                            {"status": "active", "_project": self.project} if kind == "decisions"
+                                            else {}), **body)
             return 201, ({"source": rec, "duplicate": False} if kind == "sources" else rec)
         if kind and method == "PUT" and len(p) == 2:
             self.t[kind][p[1]].update(body)
@@ -692,6 +696,27 @@ class Rules(unittest.TestCase):
         for method, path, body in refused[:4]:
             self.assertIn(self.call(method, path, body)[0], (200, 201), path)
 
+    def test_a_claim_judged_on_read_papers_cannot_be_relinked_to_unread_ones(self):
+        self.read_paper()
+        other = self.rka.new("literature", "lit", title="Unread", tags=[])["id"]
+        unread_note = self.rka.new("notes", "jrn", content="x", related_literature=[other])["id"]
+        clm = self.rka.new("claims", "clm", content="c", source_entry_id=self.note, evidence_status="supported")["id"]
+        for body in ({"source_entry_id": unread_note}, {"related_literature": [other]},
+                     {"evidence_status": "supported", "related_journal": [unread_note]}):
+            status, out = self.call("PUT", f"/api/claims/{clm}", body)
+            self.assertEqual((status, out["rule"]), (403, "literature"), body)
+            self.assertIn(other, out["message"])
+        self.assertEqual(self.call("PUT", f"/api/claims/{clm}", {"evidence_status": "supported"})[0], 200)
+        self.assertEqual(self.call("PUT", f"/api/claims/{clm}", {"evidence_status": "unassessed",
+                                                                 "related_literature": [other]})[0], 200)
+
+    def test_a_research_question_answered_by_tag_is_gated_like_advance(self):
+        rq = self.rka.new("decisions", "dec", question="rq", related_literature=[self.lit], tags=["rq:open"],
+                          kind="research_question")["id"]
+        status, out = self.call("PUT", f"/api/decisions/{rq}", {"tags": ["rq:answered"]})
+        self.assertEqual((status, out["rule"]), (403, "literature"))
+        self.assertEqual(self.call("PUT", f"/api/decisions/{rq}", {"tags": ["rq:open", "topic"]})[0], 200)
+
     def test_a_note_backing_a_judgment_gains_only_read_literature(self):
         other = self.rka.new("literature", "lit", title="Unread", tags=[])["id"]
         plain_note = self.rka.new("notes", "jrn", content="x", related_literature=[])["id"]
@@ -754,7 +779,7 @@ class Rules(unittest.TestCase):
         before = [("POST", f"/api/decisions/{d1}/supersede", {"question": "q", "decided_by": "executor"}),
                   ("POST", "/api/decisions/link-supersession", {"old_decision_id": d1, "new_decision_id": "dec_x",
                                                                 "actor": "executor", "apply": True}),
-                  ("POST", "/api/freshness/flag-stale", {"entity_id": " " + d1.upper() + " ", "reason": "x"}),
+                  ("POST", "/api/freshness/flag-stale", {"entity_id": " " + d1 + " ", "reason": "x"}),
                   ("POST", "/api/freshness/resolve-stale", {"entity_id": d1, "verdict": "retired", "resolution": "x",
                                                            "resolved_by": "brain"}),
                   ("POST", f"/api/decisions/{d1}/outcomes", {"recorded_by": "executor", "outcome": "x"}),
@@ -766,8 +791,27 @@ class Rules(unittest.TestCase):
         for method, path, body in before:
             status, out = self.call(method, path, body)
             self.assertEqual((status, out["rule"]), (403, "queue"), (path, body))
-        self.assertEqual(self.call("PUT", f"/api/decisions/{d1}", {"rationale": "note for later",
-                                                                   "tags": dec["tags"] + ["topic"]})[0], 200)
+        self.assertEqual(self.call("PUT", f"/api/decisions/{d1}", {"tags": dec["tags"] + ["topic"]})[0], 200,
+                         "non-piq tags may change")
+        self.assertEqual(self.call("PUT", f"/api/decisions/{d1}", {"question": dec["question"]})[0], 200,
+                         "a field sent unchanged is not a change")
+        for body in ({"rationale": "note for later"}, {"chosen": "B: exposure only"}, {"related_literature": [self.lit]},
+                     {"related_journal": [self.note]}, {"phase": "other"}):
+            status, out = self.call("PUT", f"/api/decisions/{d1}", body)
+            self.assertEqual((status, out["rule"]), (403, "queue"), body)
+            self.assertIn("supersede", out["instead"])
+        status, out = self.call("POST", "/api/decisions", {"question": "q", "decided_by": "executor", "phase": "p",
+                                                           "supersedes_decision_id": d1})
+        self.assertEqual((status, out["rule"]), (403, "queue"), "a create that supersedes is the supersede route")
+        status, out = self.call("POST", "/api/freshness/flag-stale", {"entity_id": d1, "reason": "x"}, project="")
+        self.assertEqual((status, out["rule"]), (400, "project"), "a gated write names its project")
+        status, out = self.call("POST", "/api/freshness/flag-stale?project_id=prj_other", {"entity_id": d1, "reason": "x"})
+        self.assertEqual((status, out["rule"]), (400, "project"), "header and query must agree")
+        status, out = self.call("POST", "/api/freshness/flag-stale", {"entity_id": d1, "reason": "x"},
+                                project="prj_other")
+        self.assertEqual(status, 404, "the target is resolved in the project named, before the store is asked")
+        self.assertEqual(self.call("POST", "/api/freshness/flag-stale", {"entity_id": "clm_1", "reason": "x"})[0], 200,
+                         "staleness on a claim is not the queue's business")
         self.assertEqual(self.resolve(a["checkpoint"], "A", "lead", "brain")[0], 403, "the lead answers nothing for the PI")
         self.assertEqual(self.call("POST", "/gate/queue/review", {})[1]["answered"], [])
         self.resolve(a["checkpoint"], "A.")
@@ -780,6 +824,8 @@ class Rules(unittest.TestCase):
         self.assertEqual(self.rka.t["decisions"][b["decision"]]["status"], "revisit")
         d2 = b["decision"]
         self.assertEqual(self.call("PUT", f"/api/decisions/{d2}", {"status": "active"})[0], 403)
+        self.assertEqual(self.call("PUT", f"/api/decisions/{d2}", {"rationale": "rework note"})[0], 403,
+                         "after the answer only supersede changes it")
         self.assertEqual(self.call("POST", f"/api/decisions/{d2}/outcomes", {"recorded_by": "executor"})[0], 403,
                          "after the answer only supersede")
         self.assertEqual(self.call("POST", f"/api/decisions/{d2}/supersede", {"question": "q", "decided_by": "executor",

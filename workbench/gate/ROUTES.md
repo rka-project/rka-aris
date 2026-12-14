@@ -142,13 +142,13 @@ No route streams (no server-sent events, no websockets). Two routes take file up
 | POST | `/api/workspace/scan` | nobody | denied | no agent path uses it |
 | POST | `/api/workspace/scan/from-host` | MCP: scan_workspace, bootstrap_workspace; query workspace_scan | allow | scans the workspace |
 | PUT | `/api/checkpoints/{chk_id}/resolve` | MCP: resolve_checkpoint, evaluate_gate; observed | checkpoint-resolve | rule C: agents resolve no [PIQ], [FULLTEXT or [FULLTEXT-CONFIRM checkpoint |
-| PUT | `/api/claims/{claim_id}` | MCP: review_claims, resolve_contradiction; observed | claim-evidence | rule A: supported, partially_supported or contradicted needs the claim's papers read |
+| PUT | `/api/claims/{claim_id}` | MCP: review_claims, resolve_contradiction; observed | claim-evidence | rule A: supported, partially_supported or contradicted needs the claim's papers read, current and newly linked |
 | PUT | `/api/clusters/{cluster_id}` | MCP: create_cluster, review_cluster | cluster-confidence | rule A: strong, moderate, refuted or contested needs every member claim's papers read |
 | PUT | `/api/config/embedding` | nobody | forbidden | changes RKA's embedding configuration; configuration is the PI's |
 | PUT | `/api/config/zotero` | nobody | forbidden | changes RKA's Zotero configuration (records actor=pi by default) |
 | PUT | `/api/decision_options/{option_id}/dominated_by` | MCP: present_decision | allow | marks an option as dominated; the options were gated when presented |
 | PUT | `/api/decision_options/{option_id}/recommend` | MCP: present_decision | allow | marks the recommended option; the options were gated when presented |
-| PUT | `/api/decisions/{dec_id}` | MCP: update_decision, bulk_update, present_decision; bridge: queue add, queue review; observed | decision-update | rule A when the choice, rationale or links change or it becomes active; rule C: a queued decision keeps its status and piq tags |
+| PUT | `/api/decisions/{dec_id}` | MCP: update_decision, bulk_update, present_decision; bridge: queue add, queue review; observed | decision-update | rule A when the choice, rationale or links change or it becomes active; an `rq:answered` tag too; rule C: a queued decision changes only its non-piq tags |
 | PUT | `/api/decisions/{dec_id}/pi_selection` | MCP: record_pi_selection | forbidden | records the PI's own selection; only the PI does it, in the RKA web UI |
 | PUT | `/api/hooks/{hook_id}/disable` | MCP: hook_disable | forbidden | disables an RKA hook; hooks are configuration |
 | PUT | `/api/hooks/{hook_id}/enable` | MCP: hook_enable | forbidden | enables an RKA hook; hooks are configuration |

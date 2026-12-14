@@ -159,8 +159,15 @@ def _no_piq_tags(c: Ctx) -> None:
                       QUEUE_HINT)
 
 
+SUPERSEDE_FIELDS = ("supersedes_decision_id", "supersedes", "supersedes_id")   # RKA's DecisionCreate has none today
+QUEUED_EDITABLE = {"tags"}          # all a queued decision may change, and its piq tags not even that
+
+
 def decision_create(c: Ctx):
     _no_piq_tags(c)
+    for field in SUPERSEDE_FIELDS:
+        if c.body.get(field) is not None:
+            _queued_target(c, c.body[field], supersede=True)
     require_read(c, body_literature(c), "A decision")
 
 
@@ -172,20 +179,28 @@ def decision_supersede(c: Ctx):
 
 def decision_update(c: Ctx):
     dec_id, b = c.params["dec_id"], c.body
-    entry = c.store.queued_decision(c.project, dec_id)
-    cur = c.get(f"/api/decisions/{dec_id}")
+    cur = c.get(f"/api/decisions/{dec_id}")          # in the project named; then the store
+    entry = c.store.queued_decision(c.project, cur.get("id") or dec_id)
     if b.get("tags") is not None:
         old = {norm(t) for t in cur.get("tags") or [] if q.is_piq_tag(t)}
         new = {norm(t) for t in ids(b["tags"], "tags") if q.is_piq_tag(t)}
         if old != new:
             raise Refusal(403, "queue", "piq tags record whether the PI has answered a queued decision; only the gate "
                           "changes them.", "Leave the piq tags as they are; edit the other tags freely.")
-    if entry and b.get("status") is not None and b["status"] != cur.get("status"):
-        raise Refusal(403, "queue", f"{dec_id} is queued for the PI. Its status changes only with the PI's answer, "
-                      "and after an overruling only by supersede_decision.", "Carry on with the provisional choice.")
+    changed = sorted(k for k, v in b.items() if k not in QUEUED_EDITABLE and v is not None and v != cur.get(k))
+    if entry and changed:
+        raise Refusal(403, "queue", f"{dec_id} is queued for the PI; only its non-piq tags may change "
+                      f"(this write changes {', '.join(changed)}). Before the PI answers it stands as it is; after "
+                      "the answer it changes only by supersede_decision.",
+                      "Carry on with the provisional choice; after the PI's answer, supersede it with a decision "
+                      "that follows the PI's words.")
+    answered = {f"rq:{s}" for s in lit.GATED_RQ_STATUS}
+    rq_answer = b.get("tags") is not None and \
+        bool({norm(t) for t in ids(b["tags"], "tags")} & answered - {norm(t) for t in cur.get("tags") or []})
     if any(b.get(k) is not None for k in ("chosen", "rationale", "related_literature", "related_journal")) \
-            or norm(b.get("status")) == "active":
-        require_read(c, lit.decision_literature(c.client, dec_id) | body_literature(c), "A decision update")
+            or norm(b.get("status")) == "active" or rq_answer:
+        require_read(c, lit.decision_literature(c.client, dec_id) | body_literature(c),
+                     "Marking a research question answered" if rq_answer else "A decision update")
 
 
 def decision_options(c: Ctx):
@@ -193,7 +208,12 @@ def decision_options(c: Ctx):
 
 
 def _queued_target(c: Ctx, target, supersede: bool = False) -> None:
-    entry = c.store.queued_decision(c.project, target)
+    """Refuse a write that would bury a queued decision. The target is looked up in RKA
+    first, in the project the write names, so the store is asked about that project's record."""
+    if not isinstance(target, str) or not target.strip():
+        raise Refusal(400, "unclear", "The decision this write targets is not an id.")
+    rec = c.get(f"/api/decisions/{target.strip()}")
+    entry = c.store.queued_decision(c.project, rec.get("id") or target)
     if entry is None:
         return
     if entry["answer"] is None:
@@ -210,6 +230,8 @@ def queued_decision(c: Ctx):
     target = c.params.get(field) if field in c.params else c.body.get(field)
     if not isinstance(target, str):
         raise Refusal(400, "unclear", f"{field} is not an id.")
+    if field == "entity_id" and not norm(target).startswith("dec_"):
+        return                            # staleness also applies to claims, notes and clusters
     _queued_target(c, target)
 
 
@@ -234,9 +256,22 @@ def checkpoint_resolve(c: Ctx):
 
 
 def claim_evidence(c: Ctx):
-    status = norm(c.body.get("evidence_status"))
-    if status in lit.GATED_EVIDENCE_STATUS:
-        require_read(c, lit.claim_literature(c.client, c.params["claim_id"]), f"evidence_status={status}")
+    """An evidence status that commits, or new links on a claim that already commits: the
+    union of the claim's current papers and those the write links (RKA's ClaimUpdate takes
+    no link fields today; checked so that a later RKA cannot open the path silently)."""
+    b, claim_id = c.body, c.params["claim_id"]
+    links = [k for k in ("source_entry_id", "related_journal", "related_literature") if b.get(k) is not None]
+    status = norm(b.get("evidence_status")) if b.get("evidence_status") is not None else \
+        (norm(c.get(f"/api/claims/{claim_id}").get("evidence_status")) if links else "")
+    if status not in lit.GATED_EVIDENCE_STATUS:
+        return
+    new = set(ids(b.get("related_literature"), "related_literature"))
+    src = b.get("source_entry_id")
+    if src is not None and not isinstance(src, str):
+        raise Refusal(400, "unclear", "source_entry_id is not an id.")
+    journals = ids(b.get("related_journal"), "related_journal") + ([src] if src and norm(src).startswith("jrn_") else [])
+    new |= lit.journal_literature(c.client, journals)
+    require_read(c, lit.claim_literature(c.client, claim_id) | new, f"evidence_status={status}")
 
 
 def cluster_confidence(c: Ctx):
@@ -335,9 +370,13 @@ RULES = {"decision-create": decision_create, "decision-supersede": decision_supe
 
 
 def apply(c: Ctx):
-    """Run the route's rule; returns an action for after RKA accepted the write, or None."""
+    """Run the route's rule; returns an action for after RKA accepted the write, or None.
+    Every named rule needs the project: its lookups and the store are scoped by it."""
     fn = RULES.get(c.route.rule)
-    return fn(c) if fn else None
+    if fn is None:
+        return None
+    c.client                                   # raises unless the write names a project
+    return fn(c)
 
 
 # -- the PI listener: what the PI answers updates the store ------------------------------
@@ -522,6 +561,7 @@ def lit_request(gate, project: str, doc: dict) -> dict:
 
 
 def lit_text(gate, project: str, lit_id: str) -> dict:
+    gate.client(project).get(f"/api/literature/{lit_id}")     # the entry exists in the project named
     b = gate.store.binding(project, lit_id)
     if not b or not b.get("text"):
         raise Refusal(404, "endpoint", f"No full text of {lit_id} is registered with the gate.",

@@ -118,7 +118,9 @@ def main():
     ):
         r = e.refused(method, path, body)
         assert r["status"] == 403, (path, r)
-    e.api("PUT", f"/api/decisions/{dec2}", {"rationale": "note for the rework"})
+    r = e.refused("PUT", f"/api/decisions/{dec2}", {"rationale": "note for the rework"})
+    assert r["rule"] == "queue" and "supersede" in r["instead"], r
+    e.api("PUT", f"/api/decisions/{dec2}", {"tags": e.api("GET", f"/api/decisions/{dec2}")["tags"] + ["rework"]})
     e.pi("PUT", f"/api/decisions/{dec2}", {"tags": ["piq", "piq-ratified"], "status": "active"})   # even the PI's edit
     assert "1 overruled" in e.cli("queue", "review", check=False), "open rework is derived from the PI's answer"
 
