@@ -1,0 +1,15 @@
+# Build context for workbench/docker/workbench/Dockerfile is the repository root.
+.git
+.github
+**/__pycache__
+**/.DS_Store
+**/._*
+# not needed at run time
+assets
+community_papers
+docs
+# machine-local files of the workbench
+workbench/folders.map
+workbench/.compose.folders.yaml
+workbench/docs
+workbench/gateway-templates

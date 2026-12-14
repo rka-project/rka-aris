@@ -1835,3 +1835,7 @@ If you use ARIS in your research, please cite:
 ## 16. License
 
 MIT
+
+## Docker workbench
+
+`workbench/` contains a Docker stack that runs the skills in this repository with RKA Core, Claude Code and Codex. The image uses this checkout as its ARIS. See [`workbench/README.md`](workbench/README.md).
