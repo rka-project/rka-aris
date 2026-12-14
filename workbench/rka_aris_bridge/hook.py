@@ -66,6 +66,10 @@ def literature_for(client: RkaClient, args: dict) -> tuple[set[str], str] | None
 BATCH_OPS = {"bulk_update", "batch_import"}
 
 
+# Entity types with no judgment in them; every other type in a batch is refused unless mapped above.
+UNGATED_BATCH_TYPES = {"literature", "note", "journal", "mission", "experiment"}
+
+
 class _Unclear(Exception):
     pass
 
@@ -91,8 +95,10 @@ def batch_literature(client: RkaClient | None, args: dict) -> list[tuple[set[str
         if not isinstance(e, dict):
             raise _Unclear("an entry is not an object")
         kind = str(e.get("entity_type") or "").strip().lower()
-        if kind not in ("decision", "claim"):
+        if kind in UNGATED_BATCH_TYPES:
             continue
+        if kind not in ("decision", "claim", "cluster", "research_question", "rq"):
+            raise _Unclear(f"entity type {kind!r} is not one the gate knows")
         if client is None:
             raise _Unclear("the call has no project_id")
         data = e.get("data")
@@ -103,22 +109,32 @@ def batch_literature(client: RkaClient | None, args: dict) -> list[tuple[set[str
             _str_list(f.get(key), f"{kind} {key}")
         status = f.get("status")
         evidence = str(f.get("evidence_status") or "").strip().lower()
-        if op == "bulk_update":
-            ident = e.get("id")
-            if not isinstance(ident, str) or not ident.strip():
-                raise _Unclear(f"a {kind} update has no id")
-            ident = ident.strip()
-            call = ({**f, "operation": "update_decision", "id": ident, "status": str(status or "").strip().lower()}
-                    if kind == "decision" else
-                    {"operation": "review_claims", "claim_ids": [ident], "evidence_status": evidence})
+        ident = e.get("id")
+        if op == "bulk_update" and (not isinstance(ident, str) or not ident.strip()):
+            raise _Unclear(f"a {kind} update has no id")
+        ident = (ident or "").strip()
+        if kind in ("cluster", "research_question", "rq"):
+            if op != "bulk_update":
+                raise _Unclear(f"a {kind} is created in a batch")
+            call = ({"operation": "review_cluster", "cluster_id": ident, "confidence": str(f.get("confidence") or "").strip().lower()}
+                    if kind == "cluster" else
+                    {"operation": "advance_rq", "rq_id": ident, "status": str(status or "").strip().lower()})
+        elif kind == "decision" and op == "bulk_update":
+            call = {**f, "operation": "update_decision", "id": ident, "status": str(status or "").strip().lower()}
         elif kind == "decision":
             call = {**f, "operation": "record_decision"}
-        else:                              # a new claim: it rests on the journal entry it comes from
+        else:                              # a claim: it rests on its journal entry and the links the write sets
             source = f.get("source_entry_id")
             if source is not None and not isinstance(source, str):
                 raise _Unclear("a claim's source_entry_id is not an id")
-            out.append((lit.journal_literature(client, [source] if (source or "").startswith("jrn_") else [])
-                        if evidence in GATED_EVIDENCE_STATUS else set(), f"a claim with evidence_status={evidence}"))
+            new = lit.journal_literature(client, [source] if (source or "").startswith("jrn_") else []) \
+                | set(f.get("related_literature") or []) | lit.journal_literature(client, f.get("related_journal"))
+            links = source is not None or bool(f.get("related_literature") or f.get("related_journal"))
+            if op == "bulk_update" and links and not evidence:       # new links on a claim already judged
+                evidence = str(client.get(f"/api/claims/{ident}").get("evidence_status") or "").strip().lower()
+            if evidence in GATED_EVIDENCE_STATUS:
+                old = lit.claim_literature(client, ident) if op == "bulk_update" else set()
+                out.append((old | new, f"a claim with evidence_status={evidence}"))
             continue
         dep = literature_for(client, call)
         if dep is not None:
@@ -171,6 +187,11 @@ def check_fulltext_binding(client: RkaClient | None, args: dict) -> str | None:
         if wanted is not None and wanted != have:
             return ("Blocked: the fulltext-* tags bind a paper to its registered full text and are set only by "
                     "`rka-aris lit fetch`. Keep them unchanged when you edit a literature entry's tags.")
+        for key in ("url", "doi"):          # the identifiers the automatic routes look a paper up by
+            if fields.get(key) is not None and fields.get(key) != current.get(key):
+                return (f"Blocked: the {key} of a literature entry is how `rka-aris lit fetch` finds its full text, "
+                        "which then counts without the researcher's confirmation. Do not change it; queue the "
+                        "correction for the PI (rka-aris queue add ...) or record a new entry.")
         if have and fields.get("abstract") is not None and fields.get("abstract") != current.get("abstract"):
             return ("Blocked: this paper's full text is registered, and its abstract decides which quotes count "
                     "as body text. Leave the abstract unchanged.")

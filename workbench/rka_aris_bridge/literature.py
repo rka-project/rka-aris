@@ -161,7 +161,7 @@ def fulltext_checkpoints(client: RkaClient, lit_id: str, tag: str | None = None)
 def confirmation_checkpoints(client: RkaClient, lit_id: str, sha: str) -> list[dict]:
     """The checkpoints asking the researcher to confirm the file with this SHA-256 is the paper."""
     return [c for c in fulltext_checkpoints(client, lit_id, CONFIRM_TAG.format(lit=lit_id))
-            if f"sha256 {sha}" in (c.get("description") or "")]
+            if (c.get("description") or "").startswith(f"{CONFIRM_TAG.format(lit=lit_id)} sha256={sha} ")]
 
 
 def _pi_answer(c: dict, word: str) -> bool:
@@ -450,8 +450,9 @@ def ask_confirmation(client: RkaClient, lit_id: str, mission_id: str, name: str)
     ids = ", ".join(x for x in [lit.get("doi") and f"DOI {lit['doi']}", lit.get("url")] if x) or "no identifier"
     return client.post("/api/checkpoints", {
         "mission_id": mission_id, "type": "clarification", "blocking": False,   # parks the paper, not the run
-        "description": f"{CONFIRM_TAG.format(lit=lit_id)} Is this file the paper? {lit.get('title')} ({ids}): "
-                       f"file {name}, sha256 {sha}",
+        # the hash sits right after the tag and is matched there; the agent-controlled text comes after it
+        "description": f"{CONFIRM_TAG.format(lit=lit_id)} sha256={sha} Is this file the paper? {lit.get('title')} ({ids}): "
+                       f"file {name}",
         "context": f"An agent supplied this file as the full text of the paper. Open it (RKA source {src}) and check "
                    "that it is this paper and not another one or an abstract page. Until you confirm, no decision "
                    "or claim may rest on the paper.",

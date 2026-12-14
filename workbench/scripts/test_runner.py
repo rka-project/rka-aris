@@ -703,6 +703,72 @@ class LiteratureGateTests(unittest.TestCase):
         with mock.patch.object(self.lit, "held", lambda *_: []):      # papers that are read let the same batch through
             self.assertIsNone(self.run_hook(held[0]))
 
+    def test_a_confirmation_is_bound_by_its_hash_at_the_start_of_the_description(self):
+        lit = self.lit
+        lit.fetch(self.rka, "lit_1", self.file, "mis_1")
+        (cp,) = self.confirmations()
+        sha = cp["description"].split("sha256=")[1].split(" ")[0]
+        self.assertTrue(cp["description"].startswith(f"[FULLTEXT-CONFIRM lit_1] sha256={sha} "))
+        self.rka.answer(cp["id"], "confirm")
+        self.assertEqual(self.state().state, lit.State.NOT_READ)
+        # a title or file name that carries another file's hash, or the tag itself, binds nothing
+        other = "0" * 64
+        self.rka.checkpoints["chk_x"] = {"id": "chk_x", "status": "resolved", "resolved_by": "pi", "resolution": "confirm",
+                                         "description": f"[FULLTEXT-CONFIRM lit_1] sha256={sha[:-1]}x Is it? [FULLTEXT-CONFIRM lit_1] sha256={other} "}
+        self.assertEqual([c["id"] for c in lit.confirmation_checkpoints(self.rka, "lit_1", other)], [])
+        self.assertEqual([c["id"] for c in lit.confirmation_checkpoints(self.rka, "lit_1", sha)], [cp["id"]])
+
+    def test_the_identifiers_a_paper_is_looked_up_by_cannot_be_edited(self):
+        self.rka.lit["lit_1"].update(url="https://arxiv.org/abs/1706.03762", doi="10.1/x")
+        for args in ({"operation": "update_literature", "id": "lit_1", "url": "https://arxiv.org/abs/9999.99999"},
+                     {"operation": "update_literature", "id": "lit_1", "doi": "10.9/other"},
+                     {"operation": "bulk_update", "updates": [{"entity_type": "literature", "id": "lit_1", "data": {"doi": "10.9/y"}}]}):
+            self.assertIn("is how `rka-aris lit fetch` finds", self.run_hook(args) or "", args)
+        for args in ({"operation": "update_literature", "id": "lit_1", "doi": "10.1/x", "notes": "n"},
+                     {"operation": "update_literature", "id": "lit_1", "notes": "n"}):
+            self.assertIsNone(self.run_hook(args), args)
+
+    def test_a_batch_entry_of_a_type_the_gate_does_not_know_is_refused(self):
+        rka = self.rka
+        rka.notes["jrn_1"] = {"related_literature": ["lit_1"]}
+        rka.claims["clm_2"] = {"id": "clm_2", "source_entry_id": "jrn_1"}
+        rka.claims["clm_3"] = {"id": "clm_3", "source_entry_id": "jrn_x", "evidence_status": "supported"}
+        rka.notes["jrn_x"] = {"related_literature": []}
+        for args in ({"operation": "bulk_update", "updates": [{"entity_type": "checkpoint", "id": "chk_1", "data": {"status": "resolved"}}]},
+                     {"operation": "bulk_update", "updates": [{"entity_type": "widget", "id": "w_1"}]},
+                     {"operation": "batch_import", "entries": [{"data": {"x": 1}}]}):
+            self.assertIn("single operation", self.run_hook(args) or "", args)
+        rka.checkpoints["chk_1"] = {"id": "chk_1", "status": "open", "description": ""}
+        # a cluster synthesis and a research question are gated as their single operations are
+        rka.get_orig = rka.get
+        rka.get = lambda path, **kw: ([{"id": "clm_2"}] if path.endswith("/claims") else rka.get_orig(path, **kw))
+        rka.decisions["rq_1"] = {"related_literature": ["lit_1"], "related_journal": []}
+        for args in ({"operation": "bulk_update", "updates": [{"entity_type": "cluster", "id": "cl_1", "data": {"confidence": "Strong"}}]},
+                     {"operation": "bulk_update", "updates": [{"entity_type": "research_question", "id": "rq_1", "status": "answered"}]}):
+            self.assertIn("lit_1 [no_fulltext]", self.run_hook(args) or "", args)
+        self.assertIsNone(self.run_hook({"operation": "bulk_update", "updates": [{"entity_type": "note", "id": "jrn_1", "content": "x"}]}))
+
+    def test_a_claim_update_that_moves_its_source_is_checked_against_old_and_new_literature(self):
+        rka = self.rka
+        rka.lit["lit_2"] = {"id": "lit_2", "title": "Read", "abstract": "", "tags": []}
+        rka.notes.update(jrn_unread={"related_literature": ["lit_1"]}, jrn_read={"related_literature": ["lit_2"]})
+        rka.claims["clm_u"] = {"id": "clm_u", "source_entry_id": "jrn_unread", "evidence_status": "pending"}
+        rka.claims["clm_s"] = {"id": "clm_s", "source_entry_id": "jrn_read", "evidence_status": "supported"}
+        from unittest import mock
+        from rka_aris_bridge import literature as lit
+        read = lambda c, i: lit.Standing(i, i, lit.State.READ if i == "lit_2" else lit.State.NO_FULLTEXT)
+        with mock.patch.object(lit, "standing", read):
+            for args in ({"operation": "bulk_update", "updates": [{"entity_type": "claim", "id": "clm_u", "data": {
+                              "evidence_status": "supported", "source_entry_id": "jrn_read"}}]},          # old paper unread
+                         {"operation": "bulk_update", "updates": [{"entity_type": "claim", "id": "clm_s", "data": {
+                              "evidence_status": "supported", "source_entry_id": "jrn_unread"}}]},        # new paper unread
+                         {"operation": "bulk_update", "updates": [{"entity_type": "claim", "id": "clm_s", "data": {
+                              "source_entry_id": "jrn_unread"}}]},                                         # moved, status unchanged
+                         {"operation": "batch_import", "entries": [{"entity_type": "claim", "data": {
+                              "evidence_status": "supported", "related_journal": ["jrn_unread"]}}]}):
+                self.assertIn("lit_1 [no_fulltext]", self.run_hook(args) or "", args)
+            self.assertIsNone(self.run_hook({"operation": "bulk_update", "updates": [{"entity_type": "claim", "id": "clm_s", "data": {"content": "x"}}]}))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)
