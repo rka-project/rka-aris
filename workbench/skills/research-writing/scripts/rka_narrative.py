@@ -7,8 +7,9 @@ Projection only: every line comes from an RKA record; nothing is composed.
 A claim is on the main line only when RKA says it may be written as a finding:
 evidence_status supported or partially_supported, current, not stale, a scope
 contract whose readiness is `ready`, and every paper it rests on read in full
-(see rka_aris_bridge.literature). Everything else is listed with the
-reason it is held back.
+(asked of the RKA gate; see rka_aris_bridge.literature). Without a gate the
+papers cannot be checked and such claims are held back. Everything else is
+listed with the reason it is held back.
 
   rka_narrative.py --root <aris project>            # uses .aris/rka.json
   rka_narrative.py --project-id prj_... --api-url URL --out DIR
@@ -151,8 +152,11 @@ def stable_labels(previous: list[dict], main: list[dict]) -> dict[str, str]:
 def attach_reading(client: RkaClient, pack: dict) -> dict:
     """Mark each claim with the papers it rests on that fail the full-text gate."""
     for e in pack.get("claims") or []:
-        held = literature.held(client, literature.claim_literature(client, e["claim"]["id"]))
-        e["unread_literature"] = [f"{s.lit_id} [{s.state.value}]" for s in held]
+        papers = literature.claim_literature(client, e["claim"]["id"])
+        try:
+            e["unread_literature"] = [f"{s.lit_id} [{s.state.value}]" for s in literature.held(client, papers)]
+        except RkaError as exc:      # no gate in front of this RKA: nothing can be shown to be read
+            e["unread_literature"] = [f"{p} [unchecked: {exc.status}]" for p in sorted(papers)]
     return pack
 
 

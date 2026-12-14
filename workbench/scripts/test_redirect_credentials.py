@@ -1,12 +1,12 @@
-"""A credential header must not follow a redirect to another host (literature._open)."""
+"""A credential header must not follow a redirect to another host (gate/fulltext.py, _open)."""
 import http.server
 import sys
 import threading
 import urllib.request
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from rka_aris_bridge import literature as lit  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gate"))
+import fulltext as lit  # noqa: E402
 
 seen = {}
 
@@ -32,8 +32,7 @@ o_srv = http.server.HTTPServer(("127.0.0.1", 0), Origin)
 for srv in (t_srv, o_srv):
     threading.Thread(target=srv.serve_forever, daemon=True).start()
 
-dest = Path("/tmp/redirect_test.pdf")
-ok = lit._download(f"http://127.0.0.1:{o_srv.server_port}/items/X/file", dest, {"Zotero-API-Key": "secret"})
+ok = lit._download(f"http://127.0.0.1:{o_srv.server_port}/items/X/file", {"Zotero-API-Key": "secret"})
 assert ok, "download through the redirect should succeed"
 assert "zotero-api-key" in seen["origin"], "the key goes to the original host"
 assert "zotero-api-key" not in seen["target"], f"the key leaked to the redirect target: {seen['target']}"

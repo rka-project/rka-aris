@@ -86,100 +86,116 @@ def cmd_install_shim(root: Path, args) -> None:
     print(f"rka-aris: {target} -> {SHIM}" + (f" (ARIS helper kept at {original})" if original.exists() else ""))
 
 
+def _refused(exc: RkaError) -> str:
+    """The gate's refusal as the agent should read it: the rule, why, and what to do."""
+    body = exc.json()
+    if body.get("error") == "refused_by_gate":
+        return f"refused by the gate ({body.get('rule')}): {body.get('message')}" + \
+            (f"\n  instead: {body['instead']}" if body.get("instead") else "")
+    return str(exc)
+
+
 def cmd_lit(root: Path, args) -> None:
-    """Full-text gate: status | fetch | request | audit."""
+    """Full-text rule, kept by the gate: status | fetch | request | audit."""
     from . import literature as lit
     cfg = _load_config(root)
     client = RkaClient(cfg["api_url"], cfg["project_id"])
-    if args.action == "status":
-        for lit_id in args.lit_ids:
-            print(lit.standing(client, lit_id).line())
-    elif args.action == "fetch":
-        mission = args.mission or cfg.get("mission") or cfg.get("writing_mission")
-        if args.file and not mission:
-            sys.exit("rka-aris lit fetch --file: pass --mission mis_... (the PI's confirmation is a checkpoint, "
-                     "and checkpoints belong to a mission)")
-        for lit_id in args.lit_ids:
-            s, how = lit.fetch(client, lit_id, args.file, mission)
-            print(f"{how}\n{s.line()}")
-            if s.state == lit.State.UNCONFIRMED:
-                print("  -> the file is registered and waits for the PI to confirm that it is the paper. Do not wait: "
-                      "cite the paper for existence only, rest no decision or claim on it, and carry on.")
-            elif s.state in (lit.State.NO_FULLTEXT, lit.State.REQUESTED):
-                print(f"  -> not found. Raise it: rka-aris lit request {lit_id} --why \"...\"")
-    elif args.action == "request":
-        mission = args.mission or cfg.get("mission") or cfg.get("writing_mission")
-        if not mission:
-            sys.exit("rka-aris lit request: pass --mission mis_... (checkpoints belong to a mission)")
-        for lit_id in args.lit_ids:
-            print(f"{lit_id}: raised to the PI as {lit.request(client, lit_id, mission, args.why)}. Do not wait: "
-                  "cite the paper for existence only, rest no decision or claim on it, and carry on with everything else.")
-    elif args.action == "audit":
-        _lit_audit(client, lit)
-
-
-def _lit_audit(client: RkaClient, lit) -> None:
-    """Every active decision and every assessed claim, with the papers it rests on that are not read."""
-    from .client import items
-    from .hook import GATED_EVIDENCE_STATUS
-    bad = 0
-    for d in items(client.get("/api/decisions", status="active", limit=200)):
-        for s in lit.held(client, lit.decision_literature(client, d["id"])):
-            print(f"decision {d['id']} ({d.get('question', '')[:60]}): {s.line()}"); bad += 1
-    for status in sorted(GATED_EVIDENCE_STATUS):
-        for c in items(client.get("/api/claims", evidence_status=status, limit=200)):
-            for s in lit.held(client, lit.claim_literature(client, c["id"])):
-                print(f"claim {c['id']} ({status}): {s.line()}"); bad += 1
-    print(f"rka-aris lit audit: {bad} dependency(ies) on unread literature")
-    if bad:
-        sys.exit(1)
+    mission = args.mission or cfg.get("mission") or cfg.get("writing_mission")
+    try:
+        if args.action == "status":
+            for lit_id in args.lit_ids:
+                print(lit.status(client, lit_id).line())
+        elif args.action == "fetch":
+            if args.file and not mission:
+                sys.exit("rka-aris lit fetch --file: pass --mission mis_... (the PI's confirmation is a checkpoint, "
+                         "and checkpoints belong to a mission)")
+            for lit_id in args.lit_ids:
+                out = lit.register(client, lit_id, args.file, mission)
+                s = lit.Standing.from_dict(out["standing"])
+                print(f"{out['how']}\n{s.line()}")
+                if out.get("registered"):
+                    print(f"  text extracted by the gate: {lit.save_text(client, lit_id)} (quote from this copy)")
+                if s.state == lit.State.UNCONFIRMED:
+                    print("  -> the file waits for the PI to confirm that it is the paper. Do not wait: cite the paper "
+                          "for existence only, rest no decision or claim on it, and carry on.")
+                elif s.state in (lit.State.NO_FULLTEXT, lit.State.REQUESTED):
+                    print(f"  -> not found. Raise it: rka-aris lit request {lit_id} --why \"...\"")
+        elif args.action == "request":
+            if not mission:
+                sys.exit("rka-aris lit request: pass --mission mis_... (checkpoints belong to a mission)")
+            for lit_id in args.lit_ids:
+                print(f"{lit_id}: raised to the PI as {lit.request(client, lit_id, mission, args.why)['checkpoint']}. "
+                      "Do not wait: cite the paper for existence only, rest no decision or claim on it, and carry on "
+                      "with everything else.")
+        elif args.action == "audit":
+            found = lit.audit(client)
+            for h in found["held"]:
+                print(f"{h['kind']} {h['id']} ({h['label']}): {h['line']}")
+            print(f"rka-aris lit audit: {found['count']} dependency(ies) on unread literature")
+            if found["count"]:
+                sys.exit(1)
+    except RkaError as exc:
+        sys.exit(f"rka-aris lit {args.action}: {_refused(exc)}")
 
 
 def cmd_queue(root: Path, args) -> None:
-    """PI decision queue: add | status | review. See queue.py."""
+    """PI decision queue, kept by the gate: add | status | review. See queue.py."""
     from . import queue
     cfg = _load_config(root)
     client = RkaClient(cfg["api_url"], cfg["project_id"])
-    if args.action == "add":
-        mission = args.mission or cfg.get("mission") or cfg.get("writing_mission")
-        if not mission:
-            sys.exit("rka-aris queue add: pass --mission mis_... (checkpoints belong to a mission)")
-        if not (args.question and args.recommend and args.why):
-            sys.exit("rka-aris queue add: --question, --option (twice or more), --recommend and --why are required")
-        try:
-            chk, dec = queue.add(client, mission, args.question, [queue.parse_option(o) for o in args.option or []],
-                                 args.recommend, args.why, args.phase, args.claim, args.journal, args.literature,
-                                 args.parks)
-        except ValueError as exc:
-            sys.exit(f"rka-aris queue add: {exc}")
-        print(f"queued for the PI as {chk}; provisional decision {dec} takes option {args.recommend}.\n"
-              "Carry on with that option. Do not wait. State in the report that it is provisional.")
-    elif args.action == "status":
-        for e in queue.entries(client):
-            print(f"{e.id} [{e.verdict()}] took {e.recommended}: {e.question[:90]}")
-        for d in queue.pending_rework(client):
-            print(f"{d['id']} [overruled, rework open] {(d.get('question') or '')[:90]}")
-    elif args.action == "review":
-        done = queue.review(client)
-        if args.json:
-            print(json.dumps(done, indent=2, ensure_ascii=False))
-        for r in ([] if args.json else done):
-            print(f"{r['checkpoint']} {r['verdict'].upper()}: {r['question']}\n  PI: {r['pi_answer']}")
-            if r["verdict"] == "overruled":
-                print(f"  your provisional choice was: {r.get('provisional_choice')}\n"
-                      f"  redo what rested on it (claims: {', '.join(r.get('claims') or []) or 'none listed'}), then\n"
-                      f"  supersede {r['decision']} with a decision that follows the PI's ruling and cites {r['checkpoint']}.")
-        rework = queue.pending_rework(client)
-        if not args.json:
-            print(f"rka-aris queue review: {len(done)} newly answered; {len(rework)} overruled decision(s) still to rework")
-        if rework:
-            sys.exit(1)
+    try:
+        if args.action == "add":
+            mission = args.mission or cfg.get("mission") or cfg.get("writing_mission")
+            if not mission:
+                sys.exit("rka-aris queue add: pass --mission mis_... (checkpoints belong to a mission)")
+            if not (args.question and args.recommend and args.why):
+                sys.exit("rka-aris queue add: --question, --option (twice or more), --recommend and --why are required")
+            try:
+                options = [queue.parse_option(o) for o in args.option or []]
+                queue.check_options(options, args.recommend)
+            except ValueError as exc:
+                sys.exit(f"rka-aris queue add: {exc}")
+            out = queue.add(client, mission_id=mission, question=args.question, options=options,
+                            recommended=args.recommend, why=args.why, phase=args.phase, claims=args.claim,
+                            journal=args.journal, literature=args.literature, parks=args.parks)
+            print(f"queued for the PI as {out['checkpoint']}; provisional decision {out['decision']} takes option "
+                  f"{args.recommend}.\nCarry on with that option. Do not wait. State in the report that it is provisional.")
+        elif args.action == "status":
+            state = queue.status(client)
+            for e in state["entries"]:
+                print(f"{e['checkpoint']} [{e['verdict']}] took {e['recommended']}: {e['question'][:90]}")
+            for d in state["rework"]:
+                print(f"{d['id']} [overruled, rework open] {(d.get('question') or '')[:90]}")
+        elif args.action == "review":
+            done = queue.review(client)
+            if args.json:
+                print(json.dumps(done["answered"], indent=2, ensure_ascii=False))
+            for r in ([] if args.json else done["answered"]):
+                print(f"{r['checkpoint']} {r['verdict'].upper()}: {r['question']}\n  PI: {r['pi_answer']}")
+                if r["verdict"] == "overruled":
+                    print(f"  your provisional choice was: {r.get('provisional_choice')}\n"
+                          f"  redo what rested on it (claims: {', '.join(r.get('claims') or []) or 'none listed'}), "
+                          f"then\n  supersede {r['decision']} with a decision that follows the PI's ruling and cites "
+                          f"{r['checkpoint']}.")
+            if not args.json:
+                print(f"rka-aris queue review: {len(done['answered'])} newly answered; {len(done['rework'])} overruled "
+                      "decision(s) still to rework")
+            if done["rework"]:
+                sys.exit(1)
+    except RkaError as exc:
+        sys.exit(f"rka-aris queue {args.action}: {_refused(exc)}")
 
 
 def cmd_digest(root: Path, args) -> None:
     from . import queue
+    from .client import items
     cfg = _load_config(root)
-    text = queue.digest(RkaClient(cfg["api_url"], cfg["project_id"]), cfg.get("web_url"))
+    client = RkaClient(cfg["api_url"], cfg["project_id"])
+    try:
+        text = queue.digest(queue.status(client), items(client.get("/api/checkpoints", status="open", limit=200)),
+                            cfg.get("web_url"))
+    except RkaError as exc:
+        sys.exit(f"rka-aris digest: {_refused(exc)}")
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(text, encoding="utf-8")
@@ -255,11 +271,11 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--wiki-only", action="store_true")
     sub.add_parser("status")
     sub.add_parser("install-shim")
-    lp = sub.add_parser("lit", help="full-text reading gate")
+    lp = sub.add_parser("lit", help="full-text reading rule (kept by the RKA gate)")
     lp.add_argument("action", choices=["status", "fetch", "request", "audit"])
     lp.add_argument("lit_ids", nargs="*")
-    lp.add_argument("--file", type=Path, help="fetch: a full-text PDF or text file you already have (the PI must confirm it is the paper)")
-    lp.add_argument("--mission", help="request, fetch --file: mission the checkpoint belongs to")
+    lp.add_argument("--file", type=Path, help="fetch: a full-text PDF or text file you already have; its bytes go to the gate (the PI must confirm it is the paper)")
+    lp.add_argument("--mission", help="request, fetch: mission a checkpoint to the PI belongs to")
     lp.add_argument("--why", default="it bears on a decision or claim", help="request: what the paper decides")
     q = sub.add_parser("queue", help="PI decision queue (non-blocking)")
     q.add_argument("action", choices=["add", "status", "review"])

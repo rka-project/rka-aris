@@ -24,10 +24,11 @@ class RkaError(RuntimeError):
 
 
 class RkaClient:
-    def __init__(self, base_url: str, project_id: str, timeout: float = 30.0):
+    def __init__(self, base_url: str, project_id: str, timeout: float = 30.0, headers: dict | None = None):
         self.base = base_url.rstrip("/")
         self.project_id = project_id
         self.timeout = timeout
+        self.headers = headers or {}
 
     def _call(self, method: str, path: str, body: Any = None, params: dict | None = None) -> Any:
         url = f"{self.base}{path}"
@@ -36,6 +37,8 @@ class RkaClient:
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(url, data=data, method=method)
         req.add_header("X-RKA-Project", self.project_id)
+        for k, v in self.headers.items():
+            req.add_header(k, v)
         if data is not None:
             req.add_header("Content-Type", "application/json")
         try:
