@@ -91,10 +91,17 @@ def cmd_lit(root: Path, args) -> None:
         for lit_id in args.lit_ids:
             print(lit.standing(client, lit_id).line())
     elif args.action == "fetch":
+        mission = args.mission or cfg.get("mission") or cfg.get("writing_mission")
+        if args.file and not mission:
+            sys.exit("rka-aris lit fetch --file: pass --mission mis_... (the PI's confirmation is a checkpoint, "
+                     "and checkpoints belong to a mission)")
         for lit_id in args.lit_ids:
-            s, how = lit.fetch(client, lit_id, args.file)
+            s, how = lit.fetch(client, lit_id, args.file, mission)
             print(f"{how}\n{s.line()}")
-            if s.state in (lit.State.NO_FULLTEXT, lit.State.REQUESTED):
+            if s.state == lit.State.UNCONFIRMED:
+                print("  -> the file is registered and waits for the PI to confirm that it is the paper. Do not wait: "
+                      "cite the paper for existence only, rest no decision or claim on it, and carry on.")
+            elif s.state in (lit.State.NO_FULLTEXT, lit.State.REQUESTED):
                 print(f"  -> not found. Raise it: rka-aris lit request {lit_id} --why \"...\"")
     elif args.action == "request":
         mission = args.mission or cfg.get("mission") or cfg.get("writing_mission")
@@ -247,8 +254,8 @@ def main(argv: list[str] | None = None) -> None:
     lp = sub.add_parser("lit", help="full-text reading gate")
     lp.add_argument("action", choices=["status", "fetch", "request", "audit"])
     lp.add_argument("lit_ids", nargs="*")
-    lp.add_argument("--file", type=Path, help="fetch: a full-text PDF or text file you already have")
-    lp.add_argument("--mission", help="request: mission the checkpoint belongs to")
+    lp.add_argument("--file", type=Path, help="fetch: a full-text PDF or text file you already have (the PI must confirm it is the paper)")
+    lp.add_argument("--mission", help="request, fetch --file: mission the checkpoint belongs to")
     lp.add_argument("--why", default="it bears on a decision or claim", help="request: what the paper decides")
     q = sub.add_parser("queue", help="PI decision queue (non-blocking)")
     q.add_argument("action", choices=["add", "status", "review"])

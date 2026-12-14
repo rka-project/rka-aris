@@ -14,8 +14,14 @@ A paper is READ when all of these hold:
      the abstract and after it in the document.
 
 Otherwise the paper is held. A paper whose full text cannot be obtained is
-raised to the researcher as a blocking checkpoint `[FULLTEXT lit_...]`. Only
+raised to the researcher as a checkpoint `[FULLTEXT lit_...]`. Only
 the researcher's resolution starting with "WAIVE" lets it pass unread.
+
+A file the agent supplies itself (`fetch --file`, origin `provided:<name>`) is
+held as UNCONFIRMED until the researcher resolves the checkpoint
+`[FULLTEXT-CONFIRM lit_...]` with a resolution starting "confirm" (one starting
+"reject" makes the paper NO_FULLTEXT). Files found by Zotero, arXiv, OpenAlex
+or CORE need no confirmation.
 """
 from __future__ import annotations
 
@@ -41,6 +47,7 @@ MIN_QUOTE_CHARS = 40
 MIN_FULLTEXT_CHARS = 4000
 CACHE = Path(os.environ.get("RKA_FULLTEXT_CACHE", "~/.cache/rka-fulltext")).expanduser()
 CHECKPOINT_TAG = "[FULLTEXT {lit}]"
+CONFIRM_TAG = "[FULLTEXT-CONFIRM {lit}]"
 
 
 class State(str, Enum):
@@ -51,6 +58,7 @@ class State(str, Enum):
     NOT_READ = "not_read"               # full text present, too few body quotes
     QUOTE_NOT_FOUND = "quote_not_found" # a recorded quote is not in the full text
     REQUESTED = "requested"             # raised to the researcher, not yet answered
+    UNCONFIRMED = "unconfirmed"         # a file the agent supplied; the researcher has not confirmed it is the paper
 
     @property
     def passes(self) -> bool:
@@ -140,14 +148,25 @@ def reading_quotes(client: RkaClient, lit_id: str) -> list[str]:
     return [client.get(f"/api/claims/{c}")["content"] for c in sorted(claims)]
 
 
-def fulltext_checkpoints(client: RkaClient, lit_id: str) -> list[dict]:
-    tag = CHECKPOINT_TAG.format(lit=lit_id)
+def fulltext_checkpoints(client: RkaClient, lit_id: str, tag: str | None = None) -> list[dict]:
+    tag = tag or CHECKPOINT_TAG.format(lit=lit_id)
     found = {}
     for status in ("open", "resolved"):   # an unknown status filter silently returns []
         for c in items(client.get("/api/checkpoints", status=status, limit=200)):
             if (c.get("description") or "").startswith(tag):
                 found[c["id"]] = c
     return list(found.values())
+
+
+def confirmation_checkpoints(client: RkaClient, lit_id: str, sha: str) -> list[dict]:
+    """The checkpoints asking the researcher to confirm the file with this SHA-256 is the paper."""
+    return [c for c in fulltext_checkpoints(client, lit_id, CONFIRM_TAG.format(lit=lit_id))
+            if f"sha256 {sha}" in (c.get("description") or "")]
+
+
+def _pi_answer(c: dict, word: str) -> bool:
+    return c.get("status") == "resolved" and c.get("resolved_by") == "pi" \
+        and (c.get("resolution") or "").strip().lower().startswith(word)
 
 
 def standing(client: RkaClient, lit_id: str) -> Standing:
@@ -188,6 +207,22 @@ def standing(client: RkaClient, lit_id: str) -> Standing:
         return Standing(lit_id, title, State.TEXT_MISSING,
                         "the abstract changed after the full text was registered; rerun `rka-aris lit fetch`")
     origin = ((source.get("provenance") or {}).get("origin") or "")
+    confirmed = ""
+    if origin.startswith("provided:"):
+        name = origin.removeprefix("provided:")
+        asked = confirmation_checkpoints(client, lit_id, sha)
+        rejected = next((c for c in asked if _pi_answer(c, "reject")), None)
+        if rejected:
+            return Standing(lit_id, title, State.NO_FULLTEXT,
+                            f"the researcher rejected {name} as the paper ({rejected['id']}): {rejected['resolution']}")
+        ok = next((c for c in asked if _pi_answer(c, "confirm")), None)
+        if not ok:
+            where = f"waiting for the researcher ({', '.join(c['id'] for c in asked)})" if asked else \
+                f"no confirmation requested; rerun `rka-aris lit fetch {lit_id} --file <file> --mission mis_...`"
+            return Standing(lit_id, title, State.UNCONFIRMED,
+                            f"file {name} (sha256 {sha[:12]}) supplied by the agent; the researcher must confirm it is "
+                            f"the paper: {where}. Cite the paper for existence only until then")
+        confirmed = f"; supplied file {name} confirmed by the researcher ({ok['id']})"
 
     body, abstract = normalize(text), normalize(lit.get("abstract") or "")
     abstract_end = abstract_region_end(body, abstract)
@@ -207,9 +242,7 @@ def standing(client: RkaClient, lit_id: str) -> Standing:
         return Standing(lit_id, title, State.NOT_READ,
                         f"{in_body} quote(s) from the body; need {MIN_BODY_QUOTES} of at least {MIN_QUOTE_CHARS} "
                         "characters, outside the abstract, recorded with process_paper", in_body)
-    provided = f"; full text supplied as a file ({origin.removeprefix('provided:')}), listed for the PI to confirm" \
-        if origin.startswith("provided:") else ""
-    return Standing(lit_id, title, State.READ, f"{in_body} body quotes verified against {src_id}{provided}", in_body)
+    return Standing(lit_id, title, State.READ, f"{in_body} body quotes verified against {src_id}{confirmed}", in_body)
 
 
 # -- what a write depends on ---------------------------------------------------------
@@ -406,10 +439,38 @@ def register_fulltext(client: RkaClient, lit_id: str, path: Path, origin: str) -
     return standing(client, lit_id)
 
 
-def fetch(client: RkaClient, lit_id: str, file: Path | None = None) -> tuple[Standing, str]:
+def ask_confirmation(client: RkaClient, lit_id: str, mission_id: str, name: str) -> str:
+    """Once per registered file: a non-blocking checkpoint asking the researcher whether the
+    file an agent supplied is the paper. Returns its id."""
+    lit = client.get(f"/api/literature/{lit_id}")
+    sha, src = _tag(lit, "fulltext-sha256:"), "src_" + _tag(lit, "fulltext-src:").removeprefix("src_").upper()
+    asked = confirmation_checkpoints(client, lit_id, sha)
+    if asked:
+        return asked[0]["id"]
+    ids = ", ".join(x for x in [lit.get("doi") and f"DOI {lit['doi']}", lit.get("url")] if x) or "no identifier"
+    return client.post("/api/checkpoints", {
+        "mission_id": mission_id, "type": "clarification", "blocking": False,   # parks the paper, not the run
+        "description": f"{CONFIRM_TAG.format(lit=lit_id)} Is this file the paper? {lit.get('title')} ({ids}): "
+                       f"file {name}, sha256 {sha}",
+        "context": f"An agent supplied this file as the full text of the paper. Open it (RKA source {src}) and check "
+                   "that it is this paper and not another one or an abstract page. Until you confirm, no decision "
+                   "or claim may rest on the paper.",
+        "options": [{"label": "Confirm", "description": "Resolve with a resolution starting 'confirm'."},
+                    {"label": "Reject", "description": "Resolve with a resolution starting 'reject: <why>'."}],
+        "recommendation": "Open the file, then confirm or reject.",
+    })["id"]
+
+
+def fetch(client: RkaClient, lit_id: str, file: Path | None = None,
+          mission_id: str | None = None) -> tuple[Standing, str]:
     lit = client.get(f"/api/literature/{lit_id}")
     if file:
-        return register_fulltext(client, lit_id, file, f"provided:{file.name}"), f"registered {file}"
+        if not mission_id:
+            raise ValueError("a file you supply must be confirmed by the researcher as the paper: "
+                             "pass --mission mis_... (the checkpoint belongs to a mission)")
+        register_fulltext(client, lit_id, file, f"provided:{file.name}")
+        cp = ask_confirmation(client, lit_id, mission_id, file.name)
+        return standing(client, lit_id), f"registered {file}; the researcher is asked to confirm it ({cp})"
     with tempfile.TemporaryDirectory() as tmp:
         found = find_fulltext(lit, Path(tmp))
         if not found:

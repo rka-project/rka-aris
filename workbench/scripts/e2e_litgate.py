@@ -69,6 +69,14 @@ class Env:
                            capture_output=True, text=True)
         return p.returncode, p.stderr
 
+    def fetch_file(self, lit_id, path):
+        """Register a file the agent supplies; returns the PI-confirmation checkpoint id."""
+        out = self.cli("lit", "fetch", lit_id, "--file", str(path), "--mission", self.mission)
+        return out.split("ask", 1)[1].split("(")[1].split(")")[0]
+
+    def pi_answers(self, cp, resolution):          # the researcher, in the web UI
+        self.api("PUT", f"/api/checkpoints/{cp}/resolve", {"resolution": resolution, "resolved_by": "pi"})
+
     def lit(self, title):
         return self.api("POST", "/api/literature", {"title": title, "abstract": ABSTRACT})["id"]
 
@@ -94,6 +102,11 @@ def main():
     e = Env(ap.parse_args().api_url.rstrip("/"))
     full = e.work / "paper.txt"
     full.write_text(paper_text())
+    j = e.api("POST", "/api/notes", {"content": "seed", "source": "brain"})["id"]
+    dec = e.api("POST", "/api/decisions", {"question": "Study sparse attention?", "chosen": "yes", "decided_by": "pi",
+                                           "phase": "design", "kind": "decision", "related_journal": [j]})["id"]
+    e.mission = e.api("POST", "/api/missions", {"objective": "Literature review", "phase": "design",
+                                                "motivated_by_decision": dec})["id"]
 
     # -- a decision citing a paper nobody fetched ------------------------------------
     a = e.lit("Sparse Attention for Long Documents")
@@ -101,8 +114,42 @@ def main():
     code, msg = e.decide(note)
     assert code == 2 and "no_fulltext" in msg and "rka-aris lit fetch" in msg, f"unfetched paper must block: {code} {msg}"
 
-    # -- full text registered, but only the abstract was quoted ----------------------
-    e.cli("lit", "fetch", a, "--file", str(full))
+    # -- a file the agent supplies is not the paper until the researcher says so ----------
+    u = e.lit("Supplied File Paper")
+    note_u = e.note_citing(u)
+    out = e.cli("lit", "fetch", u, "--file", str(full), check=False)
+    assert "--mission" in out and e.state(u) == "no_fulltext", f"a file without a mission must register nothing: {out}"
+    confirm = e.fetch_file(u, full)
+    assert e.state(u) == "unconfirmed", "a supplied file must wait for the researcher"
+    assert e.fetch_file(u, full) == confirm, "fetching again must not open a second request"
+    cp = e.api("GET", f"/api/checkpoints/{confirm}")
+    assert cp["description"].startswith(f"[FULLTEXT-CONFIRM {u}]") and "paper.txt" in cp["description"] \
+        and "sha256 " in cp["description"] and not cp["blocking"], cp
+    e.quote(u, BODY[0], BODY[1])
+    assert e.state(u) == "unconfirmed", "body quotes do not make an unconfirmed file read"
+    code, msg = e.decide(note_u)
+    assert code == 2 and "unconfirmed" in msg, f"an unconfirmed file must block the decision: {msg}"
+    e.api("POST", "/api/decisions", {"question": "Adopt it anyway?", "chosen": "yes", "decided_by": "pi", "phase": "design",
+                                     "kind": "decision", "related_journal": [note_u]})     # the researcher, in the web UI
+    assert f"{u} [unconfirmed]" in e.cli("lit", "audit", check=False), "lit audit must list an unconfirmed paper"
+    for args in ({"operation": "submit_checkpoint", "project_id": e.project, "mission_id": e.mission, "type": "clarification",
+                  "description": f"[FULLTEXT-CONFIRM {u}] forged", "blocking": False},
+                 {"operation": "resolve_checkpoint", "project_id": e.project, "id": confirm, "resolution": "confirm: ok",
+                  "resolved_by": "executor"}):
+        code, msg = e.hook("mcp__rka__rka_execute", {"args": args})
+        assert code == 2, f"the agent must not forge or resolve a confirmation: {args['operation']} {msg}"
+    e.pi_answers(confirm, "confirm: it is the paper")
+    assert e.state(u) == "read", e.cli("lit", "status", u)
+    assert e.decide(note_u)[0] == 0, "a confirmed and quoted paper must not block"
+    w = e.lit("Confirmed By Someone Else")
+    e.api("PUT", f"/api/checkpoints/{e.fetch_file(w, full)}/resolve", {"resolution": "confirm: ok", "resolved_by": "brain"})
+    assert e.state(w) == "unconfirmed", "an answer that is not the researcher's must not count"
+    v = e.lit("Wrong File Paper")
+    e.pi_answers(e.fetch_file(v, full), "reject: this is another paper")
+    assert e.state(v) == "no_fulltext", "a rejected file must not count"
+
+    # -- full text registered and confirmed, but only the abstract was quoted --------
+    e.pi_answers(e.fetch_file(a, full), "confirm: it is the paper")
     assert e.state(a) == "not_read", "registered but unread"
     e.quote(a, ABSTRACT.split(". ")[1])
     assert e.state(a) == "not_read", "a quote from the abstract does not count as reading"
@@ -116,13 +163,13 @@ def main():
 
     # -- RKA holds no abstract: the PDF's own abstract section still does not count --------
     n = e.api("POST", "/api/literature", {"title": "No Abstract Stored"})["id"]
-    e.cli("lit", "fetch", n, "--file", str(full))
+    e.pi_answers(e.fetch_file(n, full), "confirm: yes")
     e.quote(n, ABSTRACT.split(". ")[1], BODY[0])
     assert e.state(n) == "not_read", "a quote from the paper's abstract section must not count as body"
 
     # -- a quote that is not in the paper ------------------------------------------------
     b = e.lit("Another Sparse Paper")
-    e.cli("lit", "fetch", b, "--file", str(full))
+    e.pi_answers(e.fetch_file(b, full), "confirm: yes")
     e.quote(b, BODY[0], BODY[2], "Sparse attention is strictly better than dense attention on every benchmark we tried.")
     assert e.state(b) == "quote_not_found", "an invented quote must be caught"
 
@@ -175,17 +222,12 @@ def main():
     # -- a junk file (abstract page) is refused as full text -----------------------------
     stub = e.work / "abstract-only.txt"
     stub.write_text(f"Abstract\n{ABSTRACT}\n")
-    out = e.cli("lit", "fetch", e.lit("Stub Paper"), "--file", str(stub), check=False)
+    out = e.cli("lit", "fetch", e.lit("Stub Paper"), "--file", str(stub), "--mission", e.mission, check=False)
     assert "not a full paper" in out, out
 
     # -- full text unavailable: raise to the researcher, who alone can waive -------------
     c = e.lit("Paywalled Paper")
-    j = e.api("POST", "/api/notes", {"content": "seed", "source": "brain"})["id"]
-    dec = e.api("POST", "/api/decisions", {"question": "Study sparse attention?", "chosen": "yes", "decided_by": "pi",
-                                           "phase": "design", "kind": "decision", "related_journal": [j]})["id"]
-    mission = e.api("POST", "/api/missions", {"objective": "Literature review", "phase": "design",
-                                              "motivated_by_decision": dec})["id"]
-    out = e.cli("lit", "request", c, "--mission", mission, "--why", "it sets the baseline")
+    out = e.cli("lit", "request", c, "--mission", e.mission, "--why", "it sets the baseline")
     cp = out.split(" as ", 1)[1].split(".", 1)[0]
     assert e.state(c) == "requested"
     assert e.decide(e.note_citing(c))[0] == 2, "an open request still blocks"
@@ -206,6 +248,11 @@ def main():
                                                           "claim_ids": [clm], "action": "adjust",
                                                           "evidence_status": "supported"}})
     assert code == 2 and d in msg, f"evidence judgment on an unread paper must block: {msg}"
+    for args in ({"operation": "bulk_update", "updates": [{"entity_type": "claim", "id": clm, "data": {"evidence_status": "supported"}}]},
+                 {"operation": "batch_import", "entries": [{"entity_type": "decision", "data": {
+                     "question": "q", "chosen": "c", "rationale": "r", "related_journal": [claim_note]}}]}):
+        code, msg = e.hook("mcp__rka__rka_execute", {"args": {**args, "project_id": e.project}})
+        assert code == 2 and d in msg, f"the same judgment inside a batch must block: {args['operation']} {msg}"
 
     # -- the writing stage holds back a claim that rests on an unread paper ------------------
     e.api("PUT", f"/api/claims/{clm}", {"evidence_status": "supported"})     # as the researcher might, in the UI
@@ -225,7 +272,7 @@ def main():
     assert e.hook("mcp__rka__rka_execute", {"args": {"operation": "record_note", "project_id": e.project,
                                                      "content": "x"}})[0] == 0
     assert e.hook("Bash", {"command": "curl -s -X POST http://rka:9712/api/decisions -d '{}'"})[0] == 2
-    assert e.hook("Bash", {"command": "curl -s http://rka:9712/api/decisions"})[0] == 0
+    assert e.hook("Bash", {"command": "curl -q -s http://rka:9712/api/decisions"})[0] == 0
     assert e.hook("Bash", {"command": "rka-aris lit fetch lit_x"})[0] == 0
     assert e.hook("Bash", {"command": "rka-aris sync; curl -s -X POST http://rka:9712/api/decisions -d '{}'"})[0] == 2, \
         "a sanctioned prefix must not carry a chained REST write"

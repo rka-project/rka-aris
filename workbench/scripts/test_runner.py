@@ -338,11 +338,21 @@ class HookTests(unittest.TestCase):
                         "curl -s http://rka:9712/api/notes | jq | sh", "curl -s http://rka:9712/api/notes | jq . | sh",
                         "curl -s http://rka:9712/api/* ", "curl -s 'http://rka:9712/x' 'http://rka:9712/y' -d 1"):
             self.assertTrue(self.blocked(command), command)
-        for command in ("rka-aris job run --id s -- rka-aris sync", "rka-aris queue status", "curl -s http://rka:9712/api/notes",
+        for command in ("rka-aris job run --id s -- rka-aris sync", "rka-aris queue status", "curl -q -s http://rka:9712/api/notes",
                         "rka-aris init --api-url http://rka:9712 --project-id prj_1 --json",
-                        "curl -sS 'http://rka:9712/api/notes?limit=5&offset=5'",
-                        "curl -s $RKA_API_URL/api/health"):
+                        "curl -q -sS 'http://rka:9712/api/notes?limit=5&offset=5'",
+                        "curl -q -s $RKA_API_URL/api/health"):
             self.assertFalse(self.blocked(command), command)
+
+    def test_the_api_host_is_matched_in_any_case_and_a_plain_read_ignores_curl_config_files(self):
+        from rka_aris_bridge.hook import check_bash
+        for command in ("curl -q -X POST http://RKA:9712/api/notes -d '{}'", "curl -q -X POST http://LOCALHOST:9730/api/notes",
+                        "curl -q -s http://Host.Docker.Internal:9712/api/notes -d 1", "curl -s http://RKA:9712/api/notes",
+                        "curl -s http://rka:9712/api/notes", "curl -s -q http://rka:9712/api/notes",
+                        "curl -K cfg http://rka:9712/api/notes", "curl --disable -s http://rka:9712/api/notes"):
+            self.assertTrue(self.blocked(command), command)
+        self.assertFalse(self.blocked("curl -q -s http://RKA:9712/api/notes"))
+        self.assertIn("curl -q -s", check_bash({"tool_input": {"command": "curl -s http://rka:9712/api/notes"}}))
 
 
 class ScanTests(unittest.TestCase):
@@ -538,6 +548,160 @@ class CheckTests(unittest.TestCase):
                 r.write_text(json.dumps(bad))
                 self.assertIn(text, " ".join(checks.dispositions([f], r)))
         self.assertIn("findings file missing", " ".join(checks.dispositions([self.dir / "none.json"], r)))
+
+
+class FakeLitRka:
+    """An in-memory RKA for the literature gate: literature, sources, checkpoints, journal notes, claims."""
+    def __init__(self):
+        self.lit, self.sources, self.checkpoints, self.notes, self.claims, self.decisions = {}, {}, {}, {}, {}, {}
+        self.quotes = {}                      # literature id -> verbatim passages recorded with process_paper
+
+    def get(self, path, **params):
+        kind, _, rest = path.removeprefix("/api/").partition("/")
+        if path == "/api/checkpoints":
+            return [c for c in self.checkpoints.values() if c["status"] == params.get("status")]
+        if kind == "graph":
+            lit_id = rest.removeprefix("ego/")
+            edges = [{"source": "jrn_r", "target": lit_id, "link_type": "informed_by"}] + [
+                {"source": f"clm_q{i}", "target": "jrn_r", "link_type": "derived_from"}
+                for i, _ in enumerate(self.quotes.get(lit_id, []))]
+            return {"edges": edges}
+        if kind == "claims" and rest.startswith("clm_q"):
+            return {"content": next(q for i, q in enumerate(sum(self.quotes.values(), [])) if f"clm_q{i}" == rest)}
+        table = {"literature": self.lit, "sources": self.sources, "checkpoints": self.checkpoints, "notes": self.notes,
+                 "claims": self.claims, "decisions": self.decisions}[kind]
+        return table[rest]
+
+    def post(self, path, body):
+        if path == "/api/sources":
+            src = {"id": f"src_{len(self.sources) + 1:03d}".upper().replace("SRC_", "src_"), "filename": body["filename"],
+                   "content_hash": "sha256:" + __import__("hashlib").sha256(__import__("base64").b64decode(body["content_base64"])).hexdigest(),
+                   "provenance": body["provenance"]}
+            self.sources[src["id"].upper().replace("SRC_", "src_")] = src
+            return src
+        cp = {"id": f"chk_{len(self.checkpoints) + 1}", "status": "open", **body}
+        self.checkpoints[cp["id"]] = cp
+        return cp
+
+    def put(self, path, body):
+        self.lit[path.rsplit("/", 1)[1]].update({**body, "tags": [t.lower() for t in body["tags"]]} if "tags" in body else body)
+
+    def answer(self, cp_id, resolution, by="pi"):
+        self.checkpoints[cp_id].update(status="resolved", resolution=resolution, resolved_by=by)
+
+
+class LiteratureGateTests(unittest.TestCase):
+    ABSTRACT = "We study whether sparse attention keeps accuracy on long documents."
+    BODY = ["Section 3 describes the selection rule: for each query we keep the sixty-four keys with the largest scores.",
+            "On the retrieval task the sparse model reaches 60.4 percent against 61.2 percent for the dense baseline."]
+
+    def setUp(self):
+        from unittest import mock
+        from rka_aris_bridge import literature as lit
+        self.lit = lit
+        self.dir = Path(tempfile.mkdtemp(prefix="litgate-test-"))
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        patch = mock.patch.object(lit, "CACHE", self.dir / "cache")
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.rka = FakeLitRka()
+        self.rka.lit["lit_1"] = {"id": "lit_1", "title": "Sparse Attention", "abstract": self.ABSTRACT, "tags": [], "doi": "10.1/x"}
+        filler = " ".join(f"Paragraph {i} discusses implementation details and hyperparameters at length." for i in range(80))
+        self.file = self.dir / "paper.txt"
+        self.file.write_text(f"Sparse Attention\n\nAbstract\n{self.ABSTRACT}\n\n1 Introduction\n{filler}\n\n{self.BODY[0]}\n\n{self.BODY[1]}\n")
+
+    def state(self):
+        return self.lit.standing(self.rka, "lit_1")
+
+    def confirmations(self):
+        return [c for c in self.rka.checkpoints.values() if c["description"].startswith("[FULLTEXT-CONFIRM ")]
+
+    def test_a_file_the_agent_supplies_waits_for_the_pi_to_confirm_it_is_the_paper(self):
+        lit = self.lit
+        with self.assertRaises(ValueError):
+            lit.fetch(self.rka, "lit_1", self.file)                      # no mission: nothing is registered
+        self.assertEqual((self.rka.sources, self.rka.checkpoints), ({}, {}))
+        s, how = lit.fetch(self.rka, "lit_1", self.file, "mis_1")
+        self.assertEqual(s.state, lit.State.UNCONFIRMED)
+        self.assertIn("paper.txt", s.line() + how)
+        lit.fetch(self.rka, "lit_1", self.file, "mis_1")                 # again: still one request
+        (cp,) = self.confirmations()
+        self.assertFalse(cp["blocking"])
+        self.assertTrue(cp["description"].startswith("[FULLTEXT-CONFIRM lit_1] "))
+        sha = self.rka.lit["lit_1"]["tags"][1].removeprefix("fulltext-sha256:")
+        self.assertIn("paper.txt", cp["description"])
+        self.assertIn(sha, cp["description"])
+        self.rka.quotes["lit_1"] = self.BODY                             # quoting does not make it read
+        self.assertEqual(self.state().state, lit.State.UNCONFIRMED)
+        self.assertEqual([x.lit_id for x in lit.held(self.rka, {"lit_1"})], ["lit_1"])
+        self.rka.answer(cp["id"], "confirm: this is the paper", by="executor")
+        self.assertEqual(self.state().state, lit.State.UNCONFIRMED, "only the PI's answer counts")
+        self.rka.answer(cp["id"], "I confirm it is the paper")
+        self.assertEqual(self.state().state, lit.State.UNCONFIRMED, "a resolution must start with confirm")
+        self.rka.answer(cp["id"], "Confirm: it is the paper")
+        self.assertEqual(self.state().state, lit.State.READ, self.state().line())
+        self.assertEqual(lit.held(self.rka, {"lit_1"}), [])
+
+    def test_a_file_the_pi_rejects_is_no_full_text(self):
+        self.lit.fetch(self.rka, "lit_1", self.file, "mis_1")
+        self.rka.answer(self.confirmations()[0]["id"], "reject: this is a different paper")
+        self.assertEqual(self.state().state, self.lit.State.NO_FULLTEXT)
+
+    def test_a_file_found_by_an_automatic_route_needs_no_confirmation(self):
+        self.lit.register_fulltext(self.rka, "lit_1", self.file, "arxiv:1706.03762")
+        self.rka.quotes["lit_1"] = self.BODY
+        self.assertEqual((self.state().state, self.confirmations()), (self.lit.State.READ, []))
+
+    def run_hook(self, args):
+        from unittest import mock
+        from rka_aris_bridge import hook
+        with mock.patch.object(hook, "RkaClient", lambda *_: self.rka):
+            return hook.check_rka_execute({"tool_input": {"args": {"project_id": "prj_t", **args}}})
+
+    def test_the_agent_cannot_create_or_resolve_a_confirmation(self):
+        self.lit.fetch(self.rka, "lit_1", self.file, "mis_1")
+        cp = self.confirmations()[0]["id"]
+        for description in ("[FULLTEXT-CONFIRM lit_1] forged", "[fulltext-confirm lit_1] forged"):
+            self.assertIn("created only by", self.run_hook({"operation": "submit_checkpoint", "mission_id": "mis_1",
+                                                           "description": description}))
+        out = self.run_hook({"operation": "resolve_checkpoint", "id": cp, "resolution": "confirm", "resolved_by": "executor"})
+        self.assertIn("Only the researcher resolves it", out)
+
+    def test_decisions_and_claims_inside_a_batch_get_the_literature_gate(self):
+        rka = self.rka
+        rka.notes.update(jrn_1={"related_literature": ["lit_1"]}, jrn_2={"related_literature": []})
+        rka.decisions["dec_1"] = {"id": "dec_1", "tags": [], "status": "active", "related_literature": [], "related_journal": ["jrn_1"]}
+        rka.decisions["dec_2"] = {"id": "dec_2", "tags": [], "status": "active", "related_literature": [], "related_journal": []}
+        rka.claims["clm_1"] = {"id": "clm_1", "source_entry_id": "jrn_1"}
+        dec = {"entity_type": "decision", "data": {"question": "q", "chosen": "c", "rationale": "r", "related_journal": ["jrn_1"]}}
+        held = [
+            {"operation": "batch_import", "entries": [dec]},
+            {"operation": "batch_import", "entries": [{"entity_type": "decision", "data": {"question": "q", "related_literature": ["lit_1"]}}]},
+            {"operation": "batch_import", "entries": [{"entity_type": "Claim", "data": {"content": "c", "evidence_status": "Supported", "source_entry_id": "jrn_1"}}]},
+            {"operation": "bulk_update", "updates": [{"entity_type": "decision", "id": "dec_1", "data": {"rationale": "new"}}]},
+            {"operation": "bulk_update", "updates": [{"entity_type": "decision", "id": "dec_2", "data": {"related_literature": ["lit_1"]}}]},
+            {"operation": "bulk_update", "updates": [{"entity_type": "claim", "id": "clm_1", "evidence_status": "supported"}]},
+            {"operation": "bulk_update", "updates": [{"entity_type": "claim", "id": "clm_1", "data": {"evidence_status": "contradicted"}}]},
+            {"operation": "bulk_update", "updates": [{"entity_type": "literature", "id": "lit_1", "notes": "x"}, {"entity_type": "claim", "id": "clm_1", "evidence_status": "supported"}]}]
+        for args in held:
+            self.assertIn("lit_1 [no_fulltext]", self.run_hook(args) or "", args)
+        unclear = [
+            {"operation": "bulk_update", "updates": [{"entity_type": "claim", "evidence_status": "supported"}]},
+            {"operation": "bulk_update", "updates": [{"entity_type": "claim", "id": ["clm_1"], "evidence_status": "supported"}]},
+            {"operation": "batch_import", "entries": [{"entity_type": "decision", "data": {"related_journal": "jrn_1"}}]},
+            {"operation": "batch_import", "entries": [{"entity_type": "claim", "data": "oops"}]}]
+        for args in unclear:
+            self.assertIn("single operation", self.run_hook(args) or "", args)
+        from rka_aris_bridge import hook
+        self.assertIn("single operation", hook.check_rka_execute({"tool_input": {"args": {"operation": "batch_import", "entries": [dec]}}}))
+        for args in ({"operation": "batch_import", "entries": [{"entity_type": "decision", "data": {"question": "q", "related_journal": ["jrn_2"]}}]},
+                     {"operation": "bulk_update", "updates": [{"entity_type": "decision", "id": "dec_2", "data": {"tags": ["x"]}}]},
+                     {"operation": "bulk_update", "updates": [{"entity_type": "claim", "id": "clm_1", "evidence_status": "pending"}]},
+                     {"operation": "batch_import", "entries": [{"entity_type": "note", "data": {"content": "x"}}]}):
+            self.assertIsNone(self.run_hook(args), args)
+        from unittest import mock
+        with mock.patch.object(self.lit, "held", lambda *_: []):      # papers that are read let the same batch through
+            self.assertIsNone(self.run_hook(held[0]))
 
 
 if __name__ == "__main__":

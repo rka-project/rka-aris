@@ -33,11 +33,14 @@ abstract, a search snippet or an ARIS wiki summary is not enough. The
 workbench enforces this; outside it, follow the same steps by hand.
 
 1. `rka-aris lit fetch <lit_id>` registers the full text in RKA (arXiv, then
-   OpenAlex open access; `--file <pdf>` for a copy you have). It refuses a file
-   that is only an abstract page.
+   OpenAlex open access). `--file <pdf> --mission mis_...` registers a copy you
+   have, but it counts only after the PI confirms that the file is the paper:
+   status stays `unconfirmed` and a `[FULLTEXT-CONFIRM ...]` checkpoint is
+   raised (once). Do not wait; carry on with the paper cited for existence
+   only. It refuses a file that is only an abstract page.
 2. Read it. Record at least two verbatim passages from the body (not the
    abstract) with `process_paper`, each with the note on what it supports.
-3. `rka-aris lit status <lit_id>` must say `read`. It recomputes this every
+3. `rka-aris lit status <lit_id>` must say `read` (not `unconfirmed`). It recomputes this every
    time: the passages must be found in the registered text, or the paper is
    `quote_not_found`.
 4. Cannot get the full text: `rka-aris lit request <lit_id> --why "<what it
