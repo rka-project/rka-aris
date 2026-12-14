@@ -4,16 +4,6 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "^mcp__.*rka.*__rka_execute$",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "/usr/local/bin/rka-aris-hook",
-            "timeout": 120
-          }
-        ]
-      },
-      {
         "matcher": "^Bash$",
         "hooks": [
           {

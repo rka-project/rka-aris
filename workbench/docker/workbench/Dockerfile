@@ -100,8 +100,9 @@ COPY workbench/templates /opt/rka-aris-bridge/templates
 COPY workbench/docker/workbench/entrypoint.sh /usr/local/bin/workbench-init
 COPY workbench/docker/workbench/rka-aris /usr/local/bin/rka-aris
 COPY workbench/docker/workbench/rka-aris-hook /usr/local/bin/rka-aris-hook
-# The full-text gate as a Claude Code managed setting: root-owned, so the agent
-# (running as `researcher`) can neither edit nor disable it.
+# The managed Claude Code policy and its Bash hook (wait loops, Codex jobs): root-owned,
+# so the agent (running as `researcher`) can neither edit nor disable it. RKA's rules
+# are not here: the RKA gate enforces them on the requests that reach RKA.
 COPY workbench/docker/workbench/managed-settings.json /etc/claude-code/managed-settings.json
 COPY workbench/docker/workbench/CLAUDE.md /etc/claude-code/CLAUDE.md
 RUN chmod 0755 /usr/local/bin/workbench-init /usr/local/bin/rka-aris /usr/local/bin/rka-aris-hook \
