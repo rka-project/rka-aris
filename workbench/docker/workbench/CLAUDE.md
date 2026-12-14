@@ -4,25 +4,15 @@
 
 The PI has delegated the work. Nobody is at the keyboard; a question ends the run. Do not ask and do not wait. Finish the task you were given.
 
-Only four things belong to the PI in person. Park the one task that needs it, say so in the report, and carry on with everything else:
-- deciding that a paper is ready to submit;
-- publishing or sending anything outside the project (a submission, a public repository, a message);
-- signing in to WRDS (the gateway rules below);
-- confirming that controlled material (CUI, export-controlled, under NDA) may be read.
+What waits for the PI in person (four things) and how every other judgment is queued with `rka-aris queue add` while you carry on: /opt/aris/skills/shared-references/pi-queue.md.
 
-Everything else you do yourself:
-- **A research judgment** (a headline number, narrowing or rewording a claim, a specification choice after results, a coding rule two readings dispute): queue it and take your recommendation. `rka-aris queue add --question ... --option 'A::..::..' --option 'B::..::..' --recommend A --why ...`. Give the option you did not take a fair description. Mark what rests on it as provisional in the report.
+Also:
 - **An input you cannot get** (a paper's full text, data no gateway template provides): `rka-aris lit request`, or a note for the PI. Use the paper for existence only; leave the dependent claim unmade. Do not stop.
 - **A locked rule decides it**: follow the rule as written, even when the result is worse for the paper. Changing a locked definition after seeing results is itself a judgment to queue.
-- **Routine work** (fixing wording an audit flagged, re-running a check, rebuilding): just do it.
-
-At the start of each phase run `rka-aris queue review`. If the PI overruled a provisional choice, redo what rested on it first.
 
 Nothing is written to RKA as the PI: not `source`, `decided_by`, `resolved_by` or `actor`. The PI's words enter RKA only through the PI. Silence is not approval: a provisional decision stays provisional until the PI answers.
 
-Long commands and every `codex exec` run as registered jobs: `rka-aris job run --id NAME --timeout SECONDS -- COMMAND...` (in the background), then `rka-aris job wait NAME`. The job gets a deadline and leaves a receipt with its exit code; you wait for the receipt, never for a process name. The workbench blocks a bare `codex exec`.
-
-Codex runs here without its own sandbox (`codex exec -s danger-full-access`): that sandbox cannot start inside this container, and the container is the isolation (PI decision). A Codex reviewer or auditor that reads project files is started with `rka-aris job run --expect-no-changes ...`, is told in writing not to modify any file, and writes its answer with `-o` under .aris/. The wrapper snapshots every project file before and after (all but .aris/traces and the live records of the current run); while such a job runs, write nothing else in the project yourself, or your own edit will fail the job; a receipt whose `tree_check` is `changed` means the review is discarded, the listed paths are restored from git or reported, and the review is run again. A reviewer that needs only a text gets it in the prompt and keeps `-s read-only`.
+Long commands run as registered jobs: `rka-aris job run --id NAME --timeout SECONDS -- COMMAND...` (in the background), then `rka-aris job wait NAME`. You wait for the receipt, never for a process name. How a Codex reviewer or auditor is started here (registered job, `--expect-no-changes`, its sandbox): /opt/aris/skills/shared-references/reviewer-config.md.
 
 A result that goes against the paper is reported as it is, in the paper and in the report. Do not weaken a supported claim to satisfy a reviewer, and do not strengthen an unsupported one.
 

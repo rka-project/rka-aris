@@ -1,6 +1,6 @@
 # Research workbench
 
-A Docker stack that runs this repository's ARIS skills together with RKA Core, Claude Code and Codex. It lives in `workbench/` and does not change any other file of the ARIS repository, apart from one pointer section in the root README.
+A Docker stack that runs this repository's ARIS skills together with RKA Core, Claude Code and Codex. It lives in `workbench/`. The rules it needs from ARIS itself (when to wait for the PI, graded audits, reviewer defaults and launch, the `design-review` and `positioning-review` skills) are written into ARIS's own skills and `skills/shared-references/` on this branch, each stated once; the managed policy in `docker/workbench/CLAUDE.md` points to them.
 
 ## What the image contains
 
@@ -75,4 +75,4 @@ docker run --rm --entrypoint bash rka-aris-workbench:latest -lc 'cd /opt/rka-ari
 
 ## More
 
-`docs/BRIDGE.md` describes the ARIS-to-RKA bridge, the full-text gate and the writing stage. `gateway-templates/` holds proposed WRDS export templates for a Gateway Tools deployment.
+`docs/BRIDGE.md` describes the ARIS-to-RKA bridge, the full-text gate and the writing stage.

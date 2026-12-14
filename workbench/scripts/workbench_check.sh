@@ -29,10 +29,10 @@ check "mcp: rka + codex"     python3 -c "import json,os; s=json.load(open(os.pat
 for s in research-writing academic-humanizer anti-defensive-writing-en review-academic-writing \
          statistical-analysis statsmodels hypothesis-generation peer-review \
          writing-econ writing-general de-ai-revise ai-anti-patterns \
-         paper-write paper-claim-audit result-to-claim research-wiki; do
+         paper-write paper-claim-audit result-to-claim research-wiki design-review positioning-review; do
   check "skill $s" test -f "$HOME/.claude/skills/$s/SKILL.md"
 done
-check "aris shared-references" test -f "$HOME/.claude/skills/shared-references/assurance-contract.md"
+check "aris shared-references" test -f "$HOME/.claude/skills/shared-references/pi-queue.md"
 check "skills linked"        sh -c "ls $HOME/.claude/skills | wc -l"
 check "no allowed-tools in K-Dense" sh -c "! grep -l '^allowed-tools:' /opt/skills/kdense/*/SKILL.md"
 
