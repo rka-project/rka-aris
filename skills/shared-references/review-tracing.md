@@ -340,6 +340,7 @@ Fields:
 - `requested_reviewer_model`: the requested model or selected profile model;
   `null` when unavailable. It is request metadata, not actual model evidence.
 - `reported_reviewer_model`: the model the tool reports actually using (for example, captured Copilot `gen_ai.response.model` telemetry); `null` when unavailable.
+  A model name the reviewer states about itself in its answer is not a tool report: record it only as self-reported ([`reviewer-config.md`](reviewer-config.md)).
 - `executor_model`: native host-event value, or from `--executor-model` on
   legacy/non-native paths; `null` if unavailable.
 - `executor_model_source`: `host-session-event`, `caller-declared`, or

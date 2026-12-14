@@ -16,6 +16,7 @@ allowed-tools: Bash(*), WebSearch, WebFetch, Grep, Read, Glob, mcp__codex__codex
 > unavailable selections are `REVIEW_UNAVAILABLE`. Classify acceptance from actual
 > families/completion/scope. Forward invocation reviewer/model/effort overrides
 > to reviewer-bearing children. Generation workers are unchanged.
+> Reviewer model, effort and how the reviewer is started: [`reviewer-config.md`](../shared-references/reviewer-config.md). Model names in this skill are examples.
 
 
 Check whether a proposed method/idea has already been done in the literature: **$ARGUMENTS**

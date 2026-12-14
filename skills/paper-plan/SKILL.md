@@ -17,6 +17,7 @@ allowed-tools: Bash(*), Read, Write, Edit, Grep, Glob, WebSearch, WebFetch, Skil
 > families/completion/scope. Forward invocation reviewer/model/effort overrides
 > to reviewer-bearing children. Writer selection is separate; follow the
 > writing-worker guidance below when drafting or revising prose.
+> Reviewer model, effort and how the reviewer is started: [`reviewer-config.md`](../shared-references/reviewer-config.md). Model names in this skill are examples.
 
 
 Generate a structured, section-by-section paper outline from: **$ARGUMENTS**

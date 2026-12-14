@@ -10,6 +10,7 @@ allowed-tools: Bash(*), Read, Write, Grep, Glob, mcp__codex__codex
 > **Before the reviewer slot**, follow [Selectable Reviewers](../shared-references/reviewer-backends.md):
 > resolve the route, use a fresh context, and save the trace
 > ([`review-tracing.md`](../shared-references/review-tracing.md)).
+> Reviewer model, effort and how the reviewer is started: [`reviewer-config.md`](../shared-references/reviewer-config.md). Model names in this skill are examples.
 
 Position the results in: **$ARGUMENTS**
 
