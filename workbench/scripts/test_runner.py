@@ -722,6 +722,7 @@ class LiteratureGateTests(unittest.TestCase):
         self.rka.lit["lit_1"].update(url="https://arxiv.org/abs/1706.03762", doi="10.1/x")
         for args in ({"operation": "update_literature", "id": "lit_1", "url": "https://arxiv.org/abs/9999.99999"},
                      {"operation": "update_literature", "id": "lit_1", "doi": "10.9/other"},
+                     {"operation": "update_literature", "id": "lit_1", "title": "A Different Paper"},
                      {"operation": "bulk_update", "updates": [{"entity_type": "literature", "id": "lit_1", "data": {"doi": "10.9/y"}}]}):
             self.assertIn("is how `rka-aris lit fetch` finds", self.run_hook(args) or "", args)
         for args in ({"operation": "update_literature", "id": "lit_1", "doi": "10.1/x", "notes": "n"},
@@ -768,6 +769,16 @@ class LiteratureGateTests(unittest.TestCase):
                               "evidence_status": "supported", "related_journal": ["jrn_unread"]}}]}):
                 self.assertIn("lit_1 [no_fulltext]", self.run_hook(args) or "", args)
             self.assertIsNone(self.run_hook({"operation": "bulk_update", "updates": [{"entity_type": "claim", "id": "clm_s", "data": {"content": "x"}}]}))
+
+    def test_a_batch_that_names_one_id_twice_is_refused(self):
+        rka = self.rka
+        rka.notes["jrn_1"] = {"related_literature": ["lit_1"]}
+        rka.claims["clm_p"] = {"id": "clm_p", "source_entry_id": "jrn_1", "evidence_status": "pending"}
+        for entries in ([{"entity_type": "claim", "id": "clm_p", "data": {"evidence_status": "supported"}},
+                         {"entity_type": "claim", "id": "clm_p", "data": {"related_journal": ["jrn_1"]}}],
+                        [{"entity_type": "claim", "id": " clm_p", "data": {"related_journal": ["jrn_1"]}},
+                         {"entity_type": "claim", "id": "clm_p ", "data": {"evidence_status": "supported"}}]):
+            self.assertIn("same id", self.run_hook({"operation": "bulk_update", "updates": entries}) or "")
 
 
 if __name__ == "__main__":

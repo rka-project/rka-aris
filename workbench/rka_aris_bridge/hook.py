@@ -91,6 +91,9 @@ def batch_literature(client: RkaClient | None, args: dict) -> list[tuple[set[str
     if not isinstance(entries, list):
         raise _Unclear(f"the {'updates' if op == 'bulk_update' else 'entries'} are not a list")
     out = []
+    ids = [str(e.get("id")).strip() for e in entries if isinstance(e, dict) and e.get("id") is not None]
+    if len(ids) != len(set(ids)):
+        raise _Unclear("two entries name the same id, so the state after the batch is not what RKA holds now")
     for e in entries:
         if not isinstance(e, dict):
             raise _Unclear("an entry is not an object")
@@ -187,7 +190,7 @@ def check_fulltext_binding(client: RkaClient | None, args: dict) -> str | None:
         if wanted is not None and wanted != have:
             return ("Blocked: the fulltext-* tags bind a paper to its registered full text and are set only by "
                     "`rka-aris lit fetch`. Keep them unchanged when you edit a literature entry's tags.")
-        for key in ("url", "doi"):          # the identifiers the automatic routes look a paper up by
+        for key in ("url", "doi", "title"):  # what the automatic routes (Zotero by title) look a paper up by
             if fields.get(key) is not None and fields.get(key) != current.get(key):
                 return (f"Blocked: the {key} of a literature entry is how `rka-aris lit fetch` finds its full text, "
                         "which then counts without the researcher's confirmation. Do not change it; queue the "
