@@ -30,7 +30,11 @@ def _load_config(root: Path) -> dict:
     path = root / CONFIG
     if not path.exists():
         sys.exit(f"rka-aris: {path} missing; run `python -m rka_aris_bridge init --project-id prj_...` first")
-    return json.loads(path.read_text())
+    cfg = json.loads(path.read_text())
+    # The environment names the way to RKA (in the workbench: the gate); a project bound
+    # before the gate existed still has the old direct address in its rka.json.
+    cfg["api_url"] = os.environ.get("RKA_API_URL") or cfg["api_url"]
+    return cfg
 
 
 def cmd_init(root: Path, args) -> None:

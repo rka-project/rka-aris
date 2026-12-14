@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Research workbench launcher.
 #
-#   bin/workbench build            build the RKA image, then the workbench image
-#   bin/workbench up               start this workbench's RKA (web UI http://127.0.0.1:9740)
+#   bin/workbench build            build the RKA image, the gate image, then the workbench image
+#   bin/workbench up               start this workbench's RKA and its gate (web UI http://127.0.0.1:9741)
+#   bin/workbench gate-secrets     create the PI and lead passwords if absent; print where they are
 #   bin/workbench shell            open a shell in the workbench, folders mounted
 #   bin/workbench claude [args]    run Claude Code in the workbench
 #   bin/workbench codex  [args]    run Codex in the workbench
@@ -12,7 +13,7 @@
 #   bin/workbench folders          show the folder map as it will be mounted
 #   bin/workbench creds            show which allowlisted credentials are found (names only)
 #   bin/workbench gateway-update   update the Gateway Tools plugin (needs GATEWAY_MARKETPLACE_URL)
-#   bin/workbench down             stop RKA (data and logins are kept)
+#   bin/workbench down             stop RKA and the gate (data and logins are kept)
 #
 # Folder map: workbench/folders.map (see folders.map.example), or $WORKBENCH_FOLDERS.
 set -euo pipefail
@@ -21,6 +22,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # the workbench/ direc
 map="${WORKBENCH_FOLDERS:-$root/folders.map}"
 generated="$root/.compose.folders.yaml"
 creds_file="${WORKBENCH_CREDS_FILE:-$HOME/.config/rka-aris/creds.env}"
+export WORKBENCH_GATE_SECRETS="${WORKBENCH_GATE_SECRETS:-$HOME/.config/rka-aris/gate.env}"
 
 # Export the credentials named in creds.allow, and only those, from the PI's
 # credentials file. Values go straight into this process's environment for
@@ -44,6 +46,24 @@ if missing:
     print(f"echo 'workbench: not in credentials file: {' '.join(missing)}' >&2")
 PY
 )"
+}
+
+# The gate's two passwords (users `pi` and `lead`), created once with mode 600. Compose
+# hands the file to the gate service only; it must not sit in a folder the workbench mounts
+# (render_folders refuses that). Values are never printed.
+gate_secrets() {
+  python3 - "$WORKBENCH_GATE_SECRETS" <<'PY'
+import os, secrets, sys
+path = sys.argv[1]
+if not os.path.exists(path):
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        fh.write(f"GATE_PI_PASSWORD={secrets.token_urlsafe(32)}\nGATE_LEAD_PASSWORD={secrets.token_urlsafe(32)}\n")
+    print(f"workbench: created the gate passwords in {path}", file=sys.stderr)
+elif os.stat(path).st_mode & 0o077:
+    sys.exit(f"workbench: {path} is readable by others; chmod 600 it")
+PY
 }
 
 # Read folders.map and write the compose override that mounts each entry.
@@ -74,6 +94,11 @@ if os.environ.get("GATEWAY_MARKETPLACE_URL"):
     exports = os.path.expanduser("~/WRDS-Exports")
     os.makedirs(exports, mode=0o700, exist_ok=True)
     mounts.append((exports, "/home/researcher/WRDS-Exports", "rw"))
+secret = os.path.realpath(os.environ["WORKBENCH_GATE_SECRETS"])
+for host, target, _ in mounts:
+    if secret == os.path.realpath(host) or secret.startswith(os.path.realpath(host) + os.sep):
+        errors.append(f"{host} is mounted into the workbench and holds the gate passwords ({secret}); "
+                      "move WORKBENCH_GATE_SECRETS outside every mounted folder")
 if errors:
     sys.exit("workbench: folder map errors:\n  " + "\n  ".join(errors))
 targets = [t for _, t, _ in mounts]
@@ -91,15 +116,16 @@ PY
 }
 
 compose() {
+  gate_secrets
   docker compose -f "$root/compose.yaml" -f "$generated" "$@"
 }
 
 in_workbench() {
   render_folders
   load_creds
-  # Start RKA if it is down, but never restart a running one under an agent;
-  # `bin/workbench up` is the explicit way to apply changed settings.
-  compose up -d --no-recreate rka rka-worker >/dev/null
+  # Start RKA and the gate if they are down, but never restart a running one under an
+  # agent; `bin/workbench up` is the explicit way to apply changed settings.
+  compose up -d --no-recreate rka rka-worker gate >/dev/null
   local tty=()
   [ -t 0 ] && [ -t 1 ] || tty=(-T)   # scripts and CI: no terminal to attach
   # --no-deps: `compose run` would otherwise recreate RKA when its settings
@@ -122,7 +148,7 @@ round_cmd() {
       fi
       docker rm "$name" >/dev/null 2>&1 || true
       render_folders 2>/dev/null; load_creds
-      compose up -d --no-recreate rka rka-worker >/dev/null
+      compose up -d --no-recreate rka rka-worker gate >/dev/null
       compose run -d -T --no-deps --name "$name" -w "$proj" workbench rka-aris round run "${@:3}" >/dev/null
       echo "started $name; follow it with: bin/workbench round status $proj" ;;
     status)
@@ -136,9 +162,11 @@ round_cmd() {
 
 cmd="${1:-shell}"; shift || true
 case "$cmd" in
-  build)   render_folders; compose build rka && compose build workbench "$@" ;;
+  build)   render_folders; compose build rka && compose build gate && compose build workbench "$@" ;;
   creds)   load_creds; while read -r n; do case "$n" in ''|'#'*) ;; *) printf '  %-36s %s\n' "$n" "$([ -n "${!n:-}" ] && echo set || echo MISSING)";; esac; done < "$root/creds.allow" ;;
-  up)      render_folders; load_creds; compose up -d rka rka-worker; echo "RKA web UI: http://127.0.0.1:${WORKBENCH_RKA_PORT:-9740}" ;;
+  up)      render_folders; load_creds; compose up -d rka rka-worker gate
+           echo "RKA web UI: http://127.0.0.1:${WORKBENCH_GATE_PORT:-9741} (user pi; password in $WORKBENCH_GATE_SECRETS)" ;;
+  gate-secrets) gate_secrets; echo "gate passwords (users pi and lead): $WORKBENCH_GATE_SECRETS" ;;
   down)    render_folders; compose down "$@" ;;
   folders) render_folders ;;
   shell)   in_workbench bash -l ;;
@@ -148,5 +176,5 @@ case "$cmd" in
   round)   round_cmd "$@" ;;
   logs)    render_folders; compose logs -f "${@:-rka}" ;;
   gateway-update) in_workbench bash -lc 'claude plugin marketplace update home-gateway && claude plugin update gateway-tools@home-gateway && claude plugin list | grep -A2 gateway-tools' ;;
-  *)       sed -n '2,14p' "${BASH_SOURCE[0]}"; exit 2 ;;
+  *)       sed -n '2,16p' "${BASH_SOURCE[0]}"; exit 2 ;;
 esac

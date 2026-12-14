@@ -64,6 +64,17 @@ except (OSError, ValueError):
 sys.exit(0 if sys.argv[1] in (cfg.get("mcpServers") or {}) else 1)
 PY
 }
+# A home volume from before the gate registered rka with the old direct address; re-register.
+rka_url_is() { python3 - "$1" <<'PY'
+import json, os, sys
+try:
+    env = json.load(open(os.path.expanduser("~/.claude.json")))["mcpServers"]["rka"].get("env") or {}
+except (OSError, ValueError, KeyError):
+    sys.exit(1)
+sys.exit(0 if env.get("RKA_API_URL") == sys.argv[1] else 1)
+PY
+}
+if has_mcp rka && ! rka_url_is "$RKA_API_URL"; then claude mcp remove rka -s user >/dev/null; fi
 has_mcp rka   || claude mcp add rka -s user -e "RKA_API_URL=${RKA_API_URL}" -- /app/.venv/bin/rka mcp >/dev/null
 has_mcp codex || claude mcp add codex -s user -- python3 /opt/aris/mcp-servers/codex-exec/server.py >/dev/null
 # Gateway Tools (WRDS status and approved exports, FRED, papers, library links):

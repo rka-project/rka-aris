@@ -2,11 +2,15 @@
 # (folders.map) as an extra compose file; plain `docker compose` works too but
 # mounts no project folders.
 #
-# Three services:
+# Four services on two networks:
 #   rka, rka-worker  this workbench's own RKA Core, built from the public
-#                    rka-core repository at a pinned commit; own data volume,
-#                    web UI on 127.0.0.1:9740 (WORKBENCH_RKA_PORT)
-#   workbench        Claude Code + Codex + ARIS (this repository) + bridge + writing skills
+#                    rka-core repository at a pinned commit; own data volume;
+#                    network `core` only, no host port
+#   gate             the only way to RKA (gate/README.md): agent listener :9712
+#                    on `agent`, PI listener :9741 on 127.0.0.1:9741
+#                    (WORKBENCH_GATE_PORT), password in WORKBENCH_GATE_SECRETS
+#   workbench        Claude Code + Codex + ARIS (this repository) + bridge + writing skills;
+#                    network `agent` only, so it reaches RKA through the gate or not at all
 #
 # The build context of `workbench` is the repository root, so the image carries
 # this repository's own ARIS files.
@@ -36,8 +40,7 @@ services:
       # server and worker share one named volume (RKA's sqlite-vec lock lives in /data)
       - rka-data:/data
     environment: *rka-env
-    ports:
-      - "127.0.0.1:${WORKBENCH_RKA_PORT:-9740}:9712"
+    networks: [core]
     mem_limit: ${RKA_SERVER_MEM_LIMIT:-2g}
     restart: unless-stopped
 
@@ -50,10 +53,29 @@ services:
     volumes:
       - rka-data:/data
     environment: *rka-env
+    networks: [core]
     mem_limit: ${RKA_WORKER_MEM_LIMIT:-4g}
     stop_grace_period: 30s
     depends_on:
       - rka
+    restart: unless-stopped
+
+  gate:
+    build: gate
+    image: rka-aris-gate:latest
+    environment:
+      GATE_UPSTREAM: http://rka:9712
+      GATE_MODE: ${WORKBENCH_GATE_MODE:-enforce}
+    secrets: [gate_secrets]
+    volumes:
+      - gate-audit:/var/log/gate      # mounted by no other service
+    ports:
+      - "127.0.0.1:${WORKBENCH_GATE_PORT:-9741}:9741"
+    networks: [core, agent]
+    mem_limit: 256m
+    depends_on:
+      rka:
+        condition: service_healthy
     restart: unless-stopped
 
   workbench:
@@ -70,8 +92,9 @@ services:
     init: false               # the image runs tini itself
     healthcheck:
       disable: true           # inherited from the RKA base image; no server runs here
+    networks: [agent]
     environment:
-      RKA_API_URL: http://rka:9712
+      RKA_API_URL: http://gate:9712
       # no claude.ai connectors in the container (managed settings also disable them
       # and the PI's synced plugins)
       ENABLE_CLAUDEAI_MCP_SERVERS: "false"
@@ -91,11 +114,19 @@ services:
       # logins and settings for Claude Code and Codex survive container restarts
       - home:/home/researcher
     depends_on:
-      rka:
+      gate:
         condition: service_healthy
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+
+networks:
+  core:
+  agent:
+
+secrets:
+  gate_secrets:
+    # written by `bin/workbench gate-secrets`; outside every mounted folder, never in the workbench
+    file: ${WORKBENCH_GATE_SECRETS:-${HOME}/.config/rka-aris/gate.env}
 
 volumes:
   rka-data:
   home:
+  gate-audit:

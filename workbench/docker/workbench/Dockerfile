@@ -115,7 +115,7 @@ RUN useradd --create-home --uid "${USER_UID}" --shell /bin/bash researcher \
 USER researcher
 WORKDIR /work
 ENV PATH=/opt/research/.venv/bin:/app/.venv/bin:/usr/local/bin:/usr/bin:/bin \
-    RKA_API_URL=http://rka:9712 \
+    RKA_API_URL=http://gate:9712 \
     ARIS_REPO=/opt/aris \
     EDITOR=vi
 

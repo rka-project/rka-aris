@@ -13,7 +13,7 @@ check() {  # check <label> <command...>
 check "claude code"          claude --version
 check "codex"                codex --version
 check "rka core"             rka --version
-check "rka api (rka:9712)"   curl -fsS "$RKA_API_URL/api/health"
+check "rka api (via gate)"   curl -fsS "$RKA_API_URL/api/health"
 check "rka-aris bridge"      rka-aris --help
 check "python stack"         python3 -c "import pandas, numpy, scipy, statsmodels, linearmodels, pingouin, matplotlib, wrds; print('statsmodels', statsmodels.__version__)"
 check "latex"                sh -c "command -v latexmk && pdflatex --version | head -1"
