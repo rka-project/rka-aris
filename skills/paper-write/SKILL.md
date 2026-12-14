@@ -37,7 +37,7 @@ Draft a LaTeX paper based on: **$ARGUMENTS**
 4. **LaTeX includes** — `figures/latex_includes.tex` (from `/paper-figure`)
 5. **Bibliography** — existing `.bib` file, or will create one
 
-If no PAPER_PLAN.md exists, ask the user to run `/paper-plan` first or provide a brief outline.
+If no PAPER_PLAN.md exists, write the outline yourself (following `/paper-plan` if it is installed) to `PAPER_PLAN.md`, queue the forks it opens (framing, which result leads, what goes to the appendix) per [`pi-queue.md`](../shared-references/pi-queue.md), and continue; do not ask.
 
 ## Orchestra-Guided Writing Overlay
 

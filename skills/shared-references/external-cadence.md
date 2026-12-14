@@ -307,9 +307,11 @@ ambiguity yourself, act, and log the decision and its reasoning (a `level=decisi
 line) so the choice is auditable — "ready means execute": finishing preparation and then
 asking "should I proceed?" is the stall this rule forbids.
 
-This does **not** override an *explicit* human gate. A checkpoint the skill declares as
-load-bearing — a missing venue/target, a patent/submission step, anything marked as
-requiring sign-off — still stops and waits. If you are unsure whether a gate is explicit, treat it as explicit and stop. Autonomy removes *needless* pauses, not
+This does **not** override an *explicit* human gate. Only four things wait for the PI in
+person: deciding a paper is ready to submit; publishing or sending anything outside the
+project; a data-provider sign-in; confirming controlled material may be read. Any other
+judgment is queued with `rka-aris queue add` (two options, a recommendation, why), the
+recommendation is taken provisionally, and work continues ([`pi-queue.md`](pi-queue.md)). Autonomy removes *needless* pauses, not
 deliberate ones; and it never lets the loop self-acquit a quality verdict (that stays with
 the cross-model jury, see [`acceptance-gate.md`](acceptance-gate.md)).
 

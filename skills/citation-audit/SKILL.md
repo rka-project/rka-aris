@@ -61,6 +61,7 @@ The dangerous citation problems are **not** wildly fake citations — those are 
 - **WEB_SEARCH = required** — The reviewer must perform real web/DBLP/arXiv lookups, not pattern-match from memory.
 - **OUTPUT = `CITATION_AUDIT.md`** — Human-readable per-entry verdict report.
 - **STATE = `CITATION_AUDIT.json`** — Machine-readable verdict ledger consumable by downstream tools.
+- **AUTO_APPLY = `false`** — Detection only: the audit grades and reports, and changes no file of the paper. Set `true` (or pass `— apply: true`) to delegate Step 6.
 - **SOFT_ONLY = `false`** — When true (set via `— soft-only` / `— soft_only` flag), the audit runs all three layers normally but **forbids any `.bib` file mutation**. Findings that would otherwise mutate the bib (FIX / REPLACE / REMOVE) are translated into per-occurrence sentence-rewrite proposals against the citing `*.tex` files. Used by `/resubmit-pipeline` Phase 1 to honor the user's hard "freeze the bib" constraint.
 - **RENDER_HTML = true** — When `true` (default), auto-render `CITATION_AUDIT.md` to HTML after writing the report. Uses **full Codex review gate** (audit-class artifact — render-fidelity check matches the skill's cross-model audit invariant). Set `false` to skip, or pass `— render html: false`.
 
@@ -229,18 +230,12 @@ The following bib entries are present in the audited bib file(s) but are not ref
 This section is detect-only; it does not change the top-level verdict.
 ```
 
-### Step 6: Apply fixes (interactive)
+### Step 6: Apply fixes (under delegation; never interactive)
 
-For each FIX/REPLACE/REMOVE verdict, prompt the user:
+By default the audit only detects: Steps 1–5 change nothing in the paper. When the caller delegates fixes (`AUTO_APPLY = true`, or a calling step that says so):
 
-```
-Fix [key]?
-  Change: <description of change>
-  Files affected: references.bib + sec/X.tex:Y
-[Apply / Skip / Defer]
-```
-
-If `AUTO_APPLY = true`, apply all FIX-level changes (metadata corrections only). REPLACE and REMOVE always require human approval — they involve content changes.
+- **FIX** (metadata only): apply it to the bib and record it as `fixed`.
+- **REPLACE / REMOVE** change what the paper says: write a disposition `{"id": "<key>", "action": "fixed" | "rejected" | "queued", "reason": "..."}` (what changed, or the evidence for keeping it), or queue it for the PI per [`pi-queue.md`](../shared-references/pi-queue.md). Never prompt and wait.
 
 ### Step 7: Recompile and verify
 
@@ -293,7 +288,7 @@ If the bib file cannot be read well enough to audit even the cited entries, fall
 - **Fresh reviewer thread per audit run** — never reuse prior review context
 - **Web access required** — the reviewer must do real lookups, not memory pattern-match
 - **Wrong-context > metadata** — a real paper used to support a wrong claim is more dangerous than a typo in author name
-- **REPLACE/REMOVE require human approval** — never auto-modify content claims
+- **REPLACE/REMOVE get a written disposition or a PI-queue entry** ([`pi-queue.md`](../shared-references/pi-queue.md)) — never silently applied, never an interactive prompt
 - **Always emit, never block** — this skill always writes `CITATION_AUDIT.json` with a verdict; the decision to block finalization lives in `paper-writing` Phase 6 + `verify_paper_audits.sh`, driven by the `assurance` level. See "Submission Artifact Emission" below.
 - **Run once per submission** — the audit is wall-clock expensive (web lookups for each entry); not for every save
 - **Uncited detection is opt-in only** — never auto-enable; never block on uncited entries; existing callers must observe identical output if they do not pass `--uncited`
@@ -407,7 +402,7 @@ The existing per-entry verdict table in the Summary block is **kept** but FIX/RE
 
 ### Hard guarantees under `--soft-only`
 
-- **No `.bib` file mutations under any circumstance.** Step 6 ("Apply fixes (interactive)") is bypassed for the bib file; only `*.tex` rewrite proposals are produced (and still require human approval before any text edit).
+- **No `.bib` file mutations under any circumstance.** Step 6 ("Apply fixes (interactive)") is bypassed for the bib file; only `*.tex` rewrite proposals are produced (each still gets a disposition or a PI-queue entry before any text edit).
 - If a downstream caller — including `paper-writing` Phase 6 or any wrapper — proposes a bib edit while `--soft-only` is set, **refuse it**: emit a one-line refusal in the trace and continue to the next finding.
 - The top-level `verdict` decision table is **unchanged**: a wrong-context cite still produces `FAIL` with `reason_code: wrong_context`. Soft-only does not silence the finding; it only constrains the action layer.
 - `--soft-only` composes with `--uncited`: both flags can be set together. Uncited entries remain detect-only and are not subject to soft-only translation (there is no citing sentence to soften).
