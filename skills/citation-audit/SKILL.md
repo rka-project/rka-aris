@@ -62,7 +62,7 @@ The dangerous citation problems are **not** wildly fake citations — those are 
 - **WEB_SEARCH = required** — The reviewer must perform real web/DBLP/arXiv lookups, not pattern-match from memory.
 - **OUTPUT = `CITATION_AUDIT.md`** — Human-readable per-entry verdict report.
 - **STATE = `CITATION_AUDIT.json`** — Machine-readable verdict ledger consumable by downstream tools.
-- **AUTO_APPLY = `false`** — Detection only: the audit grades and reports, and changes no file of the paper. Set `true` (or pass `— apply: true`) to delegate Step 6.
+- **AUTO_APPLY = `false`** — Detection only: the audit grades and reports, and changes no file of the paper. Set `true` (or pass `--apply`) to delegate Step 6.
 - **SOFT_ONLY = `false`** — When true (set via `— soft-only` / `— soft_only` flag), the audit runs all three layers normally but **forbids any `.bib` file mutation**. Findings that would otherwise mutate the bib (FIX / REPLACE / REMOVE) are translated into per-occurrence sentence-rewrite proposals against the citing `*.tex` files. Used by `/resubmit-pipeline` Phase 1 to honor the user's hard "freeze the bib" constraint.
 - **RENDER_HTML = false** — When `true` (off by default), auto-render `CITATION_AUDIT.md` to HTML after writing the report. Uses **full Codex review gate** (audit-class artifact — render-fidelity check matches the skill's cross-model audit invariant). Enable with `— render html: true`.
 
@@ -410,7 +410,7 @@ The existing per-entry verdict table in the Summary block is **kept** but FIX/RE
 
 ### Hard guarantees under `--soft-only`
 
-- **No `.bib` file mutations under any circumstance.** Step 6 ("Apply fixes (interactive)") is bypassed for the bib file; only `*.tex` rewrite proposals are produced (each still gets a disposition or a PI-queue entry before any text edit).
+- **No `.bib` file mutations under any circumstance.** Step 6 ("Apply fixes") is bypassed for the bib file; only `*.tex` rewrite proposals are produced (each still gets a disposition or a PI-queue entry before any text edit).
 - If a downstream caller — including `paper-writing` Phase 6 or any wrapper — proposes a bib edit while `--soft-only` is set, **refuse it**: emit a one-line refusal in the trace and continue to the next finding.
 - The top-level `verdict` decision table is **unchanged**: a wrong-context cite still produces `FAIL` with `reason_code: wrong_context`. Soft-only does not silence the finding; it only constrains the action layer.
 - `--soft-only` composes with `--uncited`: both flags can be set together. Uncited entries remain detect-only and are not subject to soft-only translation (there is no citing sentence to soften).
