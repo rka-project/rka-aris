@@ -32,31 +32,34 @@ an answered research question rests on must have been read in full. An
 abstract, a search snippet or an ARIS wiki summary is not enough. The
 workbench enforces this; outside it, follow the same steps by hand.
 
-1. `rka-aris lit fetch <lit_id>` registers the full text in RKA (arXiv, then
-   OpenAlex open access). `--file <pdf> --mission mis_...` registers a copy you
-   have, but it counts only after the PI confirms that the file is the paper:
-   status stays `unconfirmed` and a `[FULLTEXT-CONFIRM ...]` checkpoint is
-   raised (once). Do not wait; carry on with the paper cited for existence
-   only. It refuses a file that is only an abstract page.
+1. `rka-aris lit fetch <lit_id>` asks the RKA gate to register the full text:
+   the gate looks for an open copy itself (the PI's Zotero library, arXiv,
+   OpenAlex, CORE) and saves the text it extracted where you can read it.
+   `--file <pdf> --mission mis_...` sends a copy you have; it counts only after
+   the PI confirms that the file is the paper: status stays `unconfirmed` and a
+   `[FULLTEXT-CONFIRM ...]` checkpoint is raised (once). The same confirmation
+   is asked if you change the paper's title, DOI or URL. Do not wait; carry on
+   with the paper cited for existence only. A file that is only an abstract
+   page is refused.
 2. Read it. Record at least two verbatim passages from the body (not the
    abstract) with `process_paper`, each with the note on what it supports.
-3. `rka-aris lit status <lit_id>` must say `read` (not `unconfirmed`). It recomputes this every
-   time: the passages must be found in the registered text, or the paper is
-   `quote_not_found`.
+3. `rka-aris lit status <lit_id>` must say `read` (not `unconfirmed`). The gate
+   recomputes this every time against its own copy of the text: the passages
+   must be found in it, or the paper is `quote_not_found`.
 4. Cannot get the full text: `rka-aris lit request <lit_id> --why "<what it
    decides>"` raises it to the PI without stopping the run. Do not wait: cite the paper
    for existence only, rest no decision or claim on it, and carry on. Only
    the PI answers it: by providing the PDF, or by resolving it with
    `WAIVE: <reason>`.
 
-In the workbench a Claude Code hook (managed settings, not editable by the
-agent) blocks `record_decision`, `supersede_decision`, `update_decision`,
-`present_decision`, `record_pi_selection`, answering a research question,
-`review_claims` with an evidence status, and `review_cluster` at a committed
-confidence while any paper they rest on is unread, and blocks resolving a
-full-text request. It also refuses shell writes to the RKA REST API. The
-renderer holds back a claim that rests on an unread paper. `rka-aris lit
-audit` lists every active decision and assessed claim still resting on one.
+In the workbench the RKA gate enforces this on every write that reaches RKA,
+from any tool: a decision (recorded, superseded, updated, presented), a
+claim's evidence status, a cluster at a committed confidence, or an answered
+research question that rests on an unread paper is refused with HTTP 403, rule
+`literature`, naming the paper; so is resolving a full-text request or
+confirmation. Follow the `instead` in the refusal; do not look for another
+route. The renderer holds back a claim that rests on an unread paper. `rka-aris
+lit audit` lists every active decision and assessed claim still resting on one.
 
 ## Render the claim ledger from RKA
 

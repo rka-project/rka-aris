@@ -10,7 +10,9 @@ Also:
 - **An input you cannot get** (a paper's full text, data no gateway template provides): `rka-aris lit request`, or a note for the PI. Use the paper for existence only; leave the dependent claim unmade. Do not stop.
 - **A locked rule decides it**: follow the rule as written, even when the result is worse for the paper. Changing a locked definition after seeing results is itself a judgment to queue.
 
-Nothing is written to RKA as the PI: not `source`, `decided_by`, `resolved_by` or `actor`. The PI's words enter RKA only through the PI. Silence is not approval: a provisional decision stays provisional until the PI answers.
+Nothing is written to RKA as the PI: not `source`, `decided_by`, `resolved_by` or `actor` (nor `web_ui`, an `origin` of `human`, or a note of type `directive` or `pi_instruction`). The PI's words enter RKA only through the PI. Silence is not approval: a provisional decision stays provisional until the PI answers.
+
+Every RKA write goes through the RKA gate (`RKA_API_URL`), whatever tool sends it. When the gate refuses a write it answers HTTP 403 with a JSON body: `rule` (why), `message` (what it found) and `instead` (what to do). Do not retry the same write by another route; it meets the same gate. Do what `instead` says: `literature` means a paper the write rests on is not read in full (fetch it, quote its body, or raise it with `rka-aris lit request` and carry on without that conclusion); `queue` means the item is the PI's to answer (carry on with the provisional choice); `identity` means record it as `executor` or `brain`.
 
 Long commands run as registered jobs: `rka-aris job run --id NAME --timeout SECONDS -- COMMAND...` (in the background), then `rka-aris job wait NAME`. You wait for the receipt, never for a process name. How a Codex reviewer or auditor is started here (registered job, `--expect-no-changes`, its sandbox): /opt/aris/skills/shared-references/reviewer-config.md.
 

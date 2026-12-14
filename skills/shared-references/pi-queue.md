@@ -40,6 +40,11 @@ rka-aris queue add --question "<the fork, in one sentence>" \
   choice, redo what rested on it first.
 - Routine work (a wording fix an audit flagged, a re-run, a rebuild) is not
   queued: do it.
+- Only the PI answers a queued decision. Behind the RKA gate an agent's attempt
+  to resolve its checkpoint, change the provisional decision's status or `piq`
+  tags, or supersede it before the PI answers is refused with HTTP 403 (rule
+  `queue`): carry on with the provisional choice. After an overruling, supersede
+  the decision with one that follows the PI's words.
 - Where `rka-aris` is not installed, write the same entry (question, options,
   recommendation, why) under `Queued for the PI` in the skill's report and
   continue.
