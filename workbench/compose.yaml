@@ -2,13 +2,18 @@
 # (folders.map) as an extra compose file; plain `docker compose` works too but
 # mounts no project folders.
 #
-# Four services on two networks:
+# Five services on two networks:
 #   rka, rka-worker  this workbench's own RKA Core, built from the public
 #                    rka-core repository at a pinned commit; own data volume;
 #                    network `core` only, no host port
-#   gate             the only way to RKA (gate/README.md): agent listener :9712
-#                    on `agent`, PI listener :9741 on 127.0.0.1:9741
-#                    (WORKBENCH_GATE_PORT), password in WORKBENCH_GATE_SECRETS
+#   gate             the only way from the agents to RKA (gate/README.md): the agent
+#                    listener :9712, on `core` and `agent`; holds no PI password
+#   gate-pi          the same image as the PI listener :9741, on `core` only and
+#                    published on 127.0.0.1:9741 (WORKBENCH_GATE_PORT); passwords in
+#                    WORKBENCH_GATE_SECRETS. Not on `agent`: gate-pi does not resolve
+#                    from the workbench and gate:9741 does not listen.
+#                    Both gate containers share the store (gate-state) and the audit
+#                    log (gate-audit), volumes no other service mounts.
 #   workbench        Claude Code + Codex + ARIS (this repository) + bridge + writing skills;
 #                    network `agent` only, so it reaches RKA through the gate or not at all
 #
@@ -61,20 +66,46 @@ services:
     restart: unless-stopped
 
   gate:
-    build: gate
+    build:
+      context: .
+      dockerfile: gate/Dockerfile
     image: rka-aris-gate:latest
     environment:
+      GATE_LISTENERS: agent
+      GATE_UPSTREAM: http://rka:9712
+      GATE_MODE: ${WORKBENCH_GATE_MODE:-enforce}
+      # the gate looks for full texts itself (rka-aris lit fetch); empty under plain compose
+      ZOTERO_API_KEY: ${ZOTERO_API_KEY:-}
+      ZOTERO_LIBRARY_ID: ${ZOTERO_LIBRARY_ID:-}
+      ZOTERO_LIBRARY_TYPE: ${ZOTERO_LIBRARY_TYPE:-}
+      CORE_API_KEY: ${PAPER_SEARCH_MCP_CORE_API_KEY:-}
+    volumes:
+      - gate-audit:/var/log/gate      # mounted by the two gate services only
+      - gate-state:/var/lib/gate
+    networks: [core, agent]
+    mem_limit: 1g                     # PDF text extraction runs here
+    depends_on:
+      rka:
+        condition: service_healthy
+    restart: unless-stopped
+
+  gate-pi:
+    image: rka-aris-gate:latest       # built by the gate service
+    pull_policy: never
+    environment:
+      GATE_LISTENERS: pi
       GATE_UPSTREAM: http://rka:9712
       GATE_MODE: ${WORKBENCH_GATE_MODE:-enforce}
     secrets: [gate_secrets]
     volumes:
-      - gate-audit:/var/log/gate      # mounted by no other service
+      - gate-audit:/var/log/gate
+      - gate-state:/var/lib/gate
     ports:
       - "127.0.0.1:${WORKBENCH_GATE_PORT:-9741}:9741"
-    networks: [core, agent]
+    networks: [core]
     mem_limit: 256m
     depends_on:
-      rka:
+      gate:
         condition: service_healthy
     restart: unless-stopped
 
@@ -104,11 +135,9 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       # research credentials, allowlisted in creds.allow and loaded by bin/workbench
       SEC_EDGAR_USER_AGENT: ${SEC_EDGAR_USER_AGENT:-}
+      # (no Zotero or CORE key: the gate looks for full texts itself, and an agent holding a
+      # Zotero key could place a file in the PI's library that the gate would then trust)
       SEMANTIC_SCHOLAR_API_KEY: ${SEMANTIC_SCHOLAR_API_KEY:-}
-      ZOTERO_API_KEY: ${ZOTERO_API_KEY:-}
-      ZOTERO_LIBRARY_ID: ${ZOTERO_LIBRARY_ID:-}
-      ZOTERO_LIBRARY_TYPE: ${ZOTERO_LIBRARY_TYPE:-}
-      CORE_API_KEY: ${PAPER_SEARCH_MCP_CORE_API_KEY:-}
       FRED_API_KEY: ${FRED_API_KEY:-}
     volumes:
       # logins and settings for Claude Code and Codex survive container restarts
@@ -130,3 +159,4 @@ volumes:
   rka-data:
   home:
   gate-audit:
+  gate-state:

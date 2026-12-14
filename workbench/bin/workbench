@@ -4,6 +4,8 @@
 #   bin/workbench build            build the RKA image, the gate image, then the workbench image
 #   bin/workbench up               start this workbench's RKA and its gate (web UI http://127.0.0.1:9741)
 #   bin/workbench gate-secrets     create the PI and lead passwords if absent; print where they are
+#   bin/workbench gate-import <prj_...>  once per project: bring full-text bindings and queue entries an
+#                                  earlier version kept in RKA tags into the gate's store (idempotent)
 #   bin/workbench shell            open a shell in the workbench, folders mounted
 #   bin/workbench claude [args]    run Claude Code in the workbench
 #   bin/workbench codex  [args]    run Codex in the workbench
@@ -125,7 +127,7 @@ in_workbench() {
   load_creds
   # Start RKA and the gate if they are down, but never restart a running one under an
   # agent; `bin/workbench up` is the explicit way to apply changed settings.
-  compose up -d --no-recreate rka rka-worker gate >/dev/null
+  compose up -d --no-recreate rka rka-worker gate gate-pi >/dev/null
   local tty=()
   [ -t 0 ] && [ -t 1 ] || tty=(-T)   # scripts and CI: no terminal to attach
   # --no-deps: `compose run` would otherwise recreate RKA when its settings
@@ -148,7 +150,7 @@ round_cmd() {
       fi
       docker rm "$name" >/dev/null 2>&1 || true
       render_folders 2>/dev/null; load_creds
-      compose up -d --no-recreate rka rka-worker gate >/dev/null
+      compose up -d --no-recreate rka rka-worker gate gate-pi >/dev/null
       compose run -d -T --no-deps --name "$name" -w "$proj" workbench rka-aris round run "${@:3}" >/dev/null
       echo "started $name; follow it with: bin/workbench round status $proj" ;;
     status)
@@ -164,9 +166,20 @@ cmd="${1:-shell}"; shift || true
 case "$cmd" in
   build)   render_folders; compose build rka && compose build gate && compose build workbench "$@" ;;
   creds)   load_creds; while read -r n; do case "$n" in ''|'#'*) ;; *) printf '  %-36s %s\n' "$n" "$([ -n "${!n:-}" ] && echo set || echo MISSING)";; esac; done < "$root/creds.allow" ;;
-  up)      render_folders; load_creds; compose up -d rka rka-worker gate
+  up)      render_folders; load_creds; compose up -d rka rka-worker gate gate-pi
            echo "RKA web UI: http://127.0.0.1:${WORKBENCH_GATE_PORT:-9741} (user pi; password in $WORKBENCH_GATE_SECRETS)" ;;
   gate-secrets) gate_secrets; echo "gate passwords (users pi and lead): $WORKBENCH_GATE_SECRETS" ;;
+  gate-import) [ -n "${1:-}" ] || { echo "usage: bin/workbench gate-import prj_..." >&2; exit 2; }
+           gate_secrets; WORKBENCH_PROJECT="$1" python3 - <<'PY'
+import base64, json, os, urllib.request
+pw = dict(l.split("=", 1) for l in open(os.environ["WORKBENCH_GATE_SECRETS"]).read().split() if "=" in l)
+req = urllib.request.Request(f"http://127.0.0.1:{os.environ.get('WORKBENCH_GATE_PORT', '9741')}/gate/pi/import",
+                             data=b"{}", method="POST", headers={"Content-Type": "application/json",
+                             "X-RKA-Project": os.environ["WORKBENCH_PROJECT"], "Authorization": "Basic " +
+                             base64.b64encode(f"pi:{pw['GATE_PI_PASSWORD']}".encode()).decode()})
+print(json.dumps(json.load(urllib.request.urlopen(req, timeout=300))))
+PY
+           ;;
   down)    render_folders; compose down "$@" ;;
   folders) render_folders ;;
   shell)   in_workbench bash -l ;;
@@ -176,5 +189,5 @@ case "$cmd" in
   round)   round_cmd "$@" ;;
   logs)    render_folders; compose logs -f "${@:-rka}" ;;
   gateway-update) in_workbench bash -lc 'claude plugin marketplace update home-gateway && claude plugin update gateway-tools@home-gateway && claude plugin list | grep -A2 gateway-tools' ;;
-  *)       sed -n '2,16p' "${BASH_SOURCE[0]}"; exit 2 ;;
+  *)       sed -n '2,18p' "${BASH_SOURCE[0]}"; exit 2 ;;
 esac
