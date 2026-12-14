@@ -1,6 +1,6 @@
 # Research workbench
 
-A Docker stack that runs this repository's ARIS skills together with RKA Core, Claude Code and Codex. It lives in `workbench/`. The rules it needs from ARIS itself (when to wait for the PI, graded audits, reviewer defaults and launch, the `design-review` and `positioning-review` skills) are written into ARIS's own skills and `skills/shared-references/` on this branch, each stated once; the managed policy in `docker/workbench/CLAUDE.md` points to them.
+A Docker stack that runs this repository's ARIS skills together with RKA Core, Claude Code and Codex. It lives in `workbench/`. The rules it needs from ARIS itself (when to wait for the PI, graded audits, reviewer defaults and launch) are written into ARIS's own skills and `skills/shared-references/` on this branch, each stated once; the `design-review` and `positioning-review` skills live in `workbench/skills/` beside `research-writing`; the managed policy in `docker/workbench/CLAUDE.md` points to them.
 
 ## What the image contains
 
