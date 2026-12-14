@@ -11,11 +11,19 @@ A Docker stack that runs this repository's ARIS skills together with RKA Core, C
 | Claude Code, Codex | npm packages at pinned versions |
 | `fu-research-suite` | `rka-project/fu-research-suite` at a pinned commit, linked at `/opt/fu-research-suite` |
 | Other skills | eight K-Dense skills and the writing skills of Edwin Hu's workflows, both at pinned commits |
-| This directory | the RKA bridge (`rka_aris_bridge/`, `/opt/rka-aris-bridge`), the `research-writing` skill, round templates, the full-text reading gate and the managed Claude Code policy in `docker/workbench/` |
+| This directory | the RKA bridge (`rka_aris_bridge/`, `/opt/rka-aris-bridge`), the `research-writing` skill, round templates, the full-text reading gate and the managed Claude Code policy in `docker/workbench/`, and the RKA gate (`gate/`, its own small image) |
 | Research tools | a Python environment (pandas, statsmodels, linearmodels and more), LaTeX unless `WITH_LATEX=0` |
 | Gateway Tools (optional) | installed at container start only when `GATEWAY_MARKETPLACE_URL` is set; without it the entrypoint prints one line and skips the install |
 
-Compose project `rka-aris`, image `rka-aris-workbench:latest`, volumes `rka-aris_rka-data` and `rka-aris_home`, RKA web UI at `http://127.0.0.1:9740` (`WORKBENCH_RKA_PORT`).
+Compose project `rka-aris`, images `rka-aris-workbench:latest` and `rka-aris-gate:latest`, volumes `rka-aris_rka-data`, `rka-aris_home` and `rka-aris_gate-audit`, RKA web UI at `http://127.0.0.1:9741` through the gate (`WORKBENCH_GATE_PORT`).
+
+## Architecture
+
+Two networks keep the agents away from RKA. On `core` are RKA, its worker and the gate; on `agent` are the gate and the workbench container. The workbench is not on `core`: from inside it, `rka` does not resolve, RKA publishes no port on the host, and the only address that leads to RKA is `RKA_API_URL=http://gate:9712`. The gate (`gate/README.md`) passes reads, refuses every write that is not on its list of routes agents use, refuses any write in the PI's name, and logs every write to a volume only it mounts. Unattended rounds start the same workbench service, so they are on the same network.
+
+**The PI** opens the RKA web UI at `http://127.0.0.1:9741`, user `pi`. The password is in `$HOME/.config/rka-aris/gate.env` (`WORKBENCH_GATE_SECRETS`), which `bin/workbench gate-secrets` creates once (mode 600) and every compose command checks; it lies outside every mounted folder and is handed to the gate alone. The same file holds a second password, user `lead`, for a supervising session on the host: it can write through any route except as the PI and except the gate's forbidden routes, and it can record the PI's verbatim words with `POST /gate/pi/transcribe`.
+
+**Agents** (Claude Code, Codex, the rka MCP server, `rka-aris`) read everything in RKA and write through the routes in `gate/routes.json`: notes, literature, experiments, missions, checkpoints, decisions as `brain` or `executor`, and the rest listed in `gate/ROUTES.md`. They cannot write as the PI, record a PI selection, correct attribution, change RKA's configuration, hooks or LLM settings, import or delete projects, or apply proposals meant for a reviewer. The full-text gate and the PI queue rules still run in the agent-side hook as well; a later change moves them into the gate.
 
 ## Prerequisites
 
@@ -27,10 +35,10 @@ Run from the repository root or from `workbench/`:
 
 ```bash
 workbench/bin/workbench build     # builds the RKA image, then the workbench image
-workbench/bin/workbench up        # starts RKA and its worker
+workbench/bin/workbench up        # starts RKA, its worker and the gate; prints the web UI address
 workbench/bin/workbench shell     # a shell in /work with your folders mounted
 workbench/bin/workbench claude    # Claude Code in the container (also: codex, run <cmd>)
-workbench/bin/workbench down      # stops RKA; data and logins stay in their volumes
+workbench/bin/workbench down      # stops RKA and the gate; data, logins and the audit log stay in their volumes
 ```
 
 Log in once inside the container (`claude`, `codex login --device-auth`), or pass `ANTHROPIC_API_KEY` in your host environment. Logins are kept in the `home` volume.
@@ -72,6 +80,8 @@ docker run --rm --entrypoint bash rka-aris-workbench:latest -lc 'cd /opt/rka-ari
 ```
 
 `bin/workbench run bash /opt/rka-aris-bridge/scripts/workbench_check.sh` checks every tool and skill link and runs the end-to-end suites against the workbench's RKA; it creates throwaway projects there.
+
+The gate: `python3 workbench/scripts/test_gate.py` on the host (no Docker). `python3 workbench/scripts/gate_integration.py` starts the stack and checks from inside a workbench container that RKA is reachable only through the gate and that the gate refuses what it should; it is not run by default.
 
 ## More
 
