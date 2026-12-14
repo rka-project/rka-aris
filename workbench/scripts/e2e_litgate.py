@@ -124,7 +124,7 @@ def main():
     assert e.fetch_file(u, full) == confirm, "fetching again must not open a second request"
     cp = e.api("GET", f"/api/checkpoints/{confirm}")
     assert cp["description"].startswith(f"[FULLTEXT-CONFIRM {u}]") and "paper.txt" in cp["description"] \
-        and "sha256 " in cp["description"] and not cp["blocking"], cp
+        and f"] sha256=" in cp["description"] and not cp["blocking"], cp
     e.quote(u, BODY[0], BODY[1])
     assert e.state(u) == "unconfirmed", "body quotes do not make an unconfirmed file read"
     code, msg = e.decide(note_u)
