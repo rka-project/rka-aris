@@ -94,7 +94,7 @@ Sources accepted: local TeX dir / file, local PDF, arXiv id (`2501.12345` or `ar
 
 ### Gap Report (`GAP_REPORT.md`, auto-emitted when style-ref is on)
 
-When `— style-ref:` succeeded AND any of `figures/`, `results/`, `data/`, `tables/`, `sec/`, `NARRATIVE_REPORT.md`, `CLAIMS_FROM_RESULTS.md` exists in the project, **also** emit a gap report before drafting the outline. The gap report maps the exemplar's section topology + density requirements (from `style_profile.md`) against the user's actual assets, surfacing structural slots where the user has **no evidence to fill**. It is the contract by which `/paper-write` decides when to emit `<!-- DATA_NEEDED -->` markers instead of fabricating content.
+When `— style-ref:` succeeded AND any of `figures/`, `results/`, `data/`, `tables/`, `sec/`, `NARRATIVE_REPORT.md`, `CLAIMS_FROM_RESULTS.md` exists in the project, **also** emit a gap report before drafting the outline. The gap report maps the exemplar's section topology + density requirements (from `style_profile.md`) against the user's actual assets, surfacing structural slots where the user has **no evidence to fill**. It is the contract by which `/paper-write` decides when to emit `% DATA_NEEDED` markers (LaTeX comments) instead of fabricating content.
 
 Procedure:
 
@@ -127,7 +127,7 @@ Procedure:
 
 ## Used by
 
-- `/paper-write` reads this file and emits `<!-- DATA_NEEDED: <Slot ID> — <one-line description> -->` placeholders for `missing` slots instead of fabricating content.
+- `/paper-write` reads this file and emits `% DATA_NEEDED: <Slot ID> — <one-line description>` placeholders (LaTeX comments) for `missing` slots instead of fabricating content.
 - `/paper-claim-audit` can use Slot IDs to flag claims that cite sections with `missing` evidence.
 ```
 

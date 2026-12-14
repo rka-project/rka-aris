@@ -294,6 +294,7 @@ If the bib file cannot be read well enough to audit even the cited entries, fall
 
 - **Fresh reviewer thread per audit run** — never reuse prior review context
 - **Web access required** — the reviewer must do real lookups, not memory pattern-match
+- **Unread means existence only** — a source whose full text has not been read (where the workbench's `rka-aris` is installed: `rka-aris lit status <id>` says read; get it with `rka-aris lit fetch <id>`, or raise it with `rka-aris lit request <id>`) supports existence only: a sentence that rests a judgment on it is `REPLACE` until it is read
 - **Wrong-context > metadata** — a real paper used to support a wrong claim is more dangerous than a typo in author name
 - **REPLACE/REMOVE get a written disposition or a PI-queue entry** ([`pi-queue.md`](../shared-references/pi-queue.md)) — never silently applied, never an interactive prompt
 - **Always emit, never block** — this skill always writes `CITATION_AUDIT.json` with a verdict; the decision to block finalization lives in `paper-writing` Phase 6 + `verify_paper_audits.sh`, driven by the `assurance` level. See "Submission Artifact Emission" below.

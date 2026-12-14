@@ -94,22 +94,22 @@ Sources accepted: local TeX dir / file, local PDF, arXiv id (`2501.12345` or `ar
 - **Never copy prose, claims, examples, or terminology** from anything reachable through the cache. The profile is intentionally aggregate; if you need substance, use the user's own outline.
 - **Never pass `— style-ref` (or the cache contents) to reviewer / auditor sub-agents.** Cross-model review independence (`../shared-references/reviewer-independence.md`) requires reviewers see only the artifact and the user's prompt, not the author's stylistic context.
 
-### `<!-- DATA_NEEDED -->` markers (when `GAP_REPORT.md` exists)
+### `% DATA_NEEDED` markers (when `GAP_REPORT.md` exists)
 
 If `/paper-plan` ran with `— style-ref:` it will have emitted `GAP_REPORT.md` alongside `PAPER_PLAN.md`. This file lists structural slots (ablation tables, scaling experiments, failure-case analyses, …) the exemplar implies but the user has **no evidence to fill**.
 
 When `GAP_REPORT.md` is present and a section slot is classified as `status: missing`:
 
 1. **Do not fabricate numerical results, figure references, or qualitative claims** to fill that slot.
-2. Emit an HTML-comment placeholder at the exact location the missing content would go:
+2. Emit a LaTeX-comment placeholder, on its own line, at the exact location the missing content would go:
 
    ```latex
-   <!-- DATA_NEEDED: GAP_S5_ABLATION — ablation table comparing X across the 3 axes implied by exemplar -->
+   % DATA_NEEDED: GAP_S5_ABLATION — ablation table comparing X across the 3 axes implied by exemplar
    ```
 
 3. Slot ID and one-line description come straight from `GAP_REPORT.md`. **Never invent Slot IDs.** Never reword the description to be more confident than the report.
-4. The marker is intentionally an HTML comment so it is invisible in the rendered PDF but **searchable via `grep -r "DATA_NEEDED" sec/`** for human triage / `/experiment-bridge` follow-up.
-5. For `status: partial`, write what the user has and emit `<!-- DATA_NEEDED: <Slot ID> — <what specifically is short> -->` at the gap point in the same paragraph (do not split the section).
+4. The marker is a LaTeX comment (an HTML comment would print in the PDF) so it is invisible in the rendered PDF but **searchable via `grep -r "DATA_NEEDED" sec/`** for human triage / `/experiment-bridge` follow-up.
+5. For `status: partial`, write what the user has and emit `% DATA_NEEDED: <Slot ID> — <what specifically is short>` on its own line at the gap point in the same paragraph (do not split the section).
 
 **Carve-out from "no placeholder" rule.** The default `/paper-write` discipline (no placeholders such as "see supplementary" or "TBD") still applies for everything **except** GAP_REPORT-listed missing slots. The marker is the principled way to surface genuine evidence deficits without compromising claim integrity.
 
@@ -222,7 +222,7 @@ Process sections in order. For each section:
 
 1. **Read the plan** — what claims, evidence, citations belong here
 2. **Read NARRATIVE_REPORT.md** — extract relevant content, findings, and quantitative results
-3. **Draft content** — write complete LaTeX (no fabricated placeholders). **Exception:** if `GAP_REPORT.md` exists and the section has slots with `status: missing`, emit `<!-- DATA_NEEDED: <Slot ID> — <description> -->` at those points instead of inventing data — see the DATA_NEEDED markers subsection above.
+3. **Draft content** — write complete LaTeX (no fabricated placeholders). **Exception:** if `GAP_REPORT.md` exists and the section has slots with `status: missing`, emit `% DATA_NEEDED: <Slot ID> — <description>` (a LaTeX comment on its own line) at those points instead of inventing data — see the DATA_NEEDED markers subsection above.
 4. **Insert figures/tables** — use snippets from `figures/latex_includes.tex`
 5. **Add citations** — for ML conferences (ICLR/NeurIPS/ICML/CVPR/ACL/AAAI): use `\citep{}` / `\citet{}` (natbib). **For IEEE venues**: use `\cite{}` (numeric style via `cite` package). Never mix natbib and cite commands.
 
@@ -684,6 +684,8 @@ Before declaring done:
 - **Front-load the contribution** — do not hide the payoff until the experiments or appendix
 - **Order results by argument, not by lab notebook** — present experiments in the sequence that best builds the case, never in the order they happened to run
 - **Controls and ablations sit next to the claim they test** — not pooled in a distant subsection where the reader has forgotten what was at stake
+- **Process history goes to an online appendix** — model disagreements, version and correction history and full coding protocols go to an online appendix by default. A post hoc definition or correction that a headline result rests on stays in the body, stated once.
+- **Anti-defensive pass** — if the skill `anti-defensive-writing-en` is installed, apply it to the abstract, introduction, conclusion and section openings.
 
 ## Writing Quality Reference
 

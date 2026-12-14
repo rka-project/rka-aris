@@ -746,6 +746,7 @@ python3 "$WIKI_SCRIPT" ingest_paper research-wiki/ \
 - Always include paper citations (authors, year, venue)
 - Distinguish between peer-reviewed and preprints
 - Be honest about limitations of each paper
+- **Unread means existence only** — a paper whose full text has not been read (where the workbench's `rka-aris` is installed: `rka-aris lit status <id>` says read; get it with `rka-aris lit fetch <id>`, or raise it with `rka-aris lit request <id>`) is cited for existence only; no judgment (novelty, positioning, what it shows) rests on it
 - Note if a paper directly competes with or supports our approach
 - **Never fail because a MCP server is not configured** — always fall back gracefully to the next data source
 - Zotero/Obsidian tools may have different names depending on how the user configured the MCP server (e.g., `mcp__zotero__search` or `mcp__zotero-mcp__search_items`). Try the most common patterns and adapt.

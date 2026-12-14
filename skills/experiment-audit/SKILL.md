@@ -185,6 +185,28 @@ You are an experiment integrity auditor. Start from the assumption that the
     Be thorough. Read every eval script line by line.
 ```
 
+#### Reading the checks for empirical archival work
+
+When the project analyses archival data (no model training), append this to the
+prompt; checks A–F stay as they are and are read as follows:
+
+```
+    For archival empirical work, read the checks this way:
+    - A (provenance): every variable is traced to its source table and field,
+      retrieval date and construction script; a variable built from the
+      outcome or from later information is a FAIL.
+    - B (normalisation): winsorising and standardisation cut-offs are stated,
+      applied as the plan says (pooled or by period), and the same in every
+      table that compares them.
+    - C (results): every reported coefficient, N and fixed-effect set exists in
+      a result file produced by the scripts.
+    - E (scope): the sample period and the filters (industry, size, data
+      availability) in the code match those stated in the paper.
+    - Model specification: dependent variable, controls, fixed effects and
+      clustering in the code match the plan and the table notes; a
+      specification chosen after seeing results without a label is a FAIL.
+```
+
 ### Step 3: Parse and Write Report (Executor — Claude)
 
 Parse the reviewer's response and write `EXPERIMENT_AUDIT.md`:
