@@ -22,7 +22,7 @@ Autonomously iterate: review → implement fixes → re-review, until an indepen
 
 ## Constants
 
-- MAX_ROUNDS = 4
+- MAX_ROUNDS = 3 — An explicit `— max rounds: N` overrides it; `— effort:` does not raise it, and `beast` (rounds until convergence) is not used unless asked for. One reviewer thread serves the whole loop: rounds 2+ continue it.
 - POSITIVE_THRESHOLD: score >= 6/10 **AND** verdict ∈ {"ready", "almost"} — **both** must hold. This matches the operative Phase-E STOP CONDITION exactly; the verdict vocabulary is {"ready", "almost", "not ready"} (a high score with a "not ready" verdict does NOT stop the loop). Earlier wording here used `or` and a stale verdict set ("accept"/"sufficient"/"ready for submission") — that was an internal inconsistency; the `AND` form is authoritative.
 - A positive stop ("ready" or "almost") is recorded as a review result. Whether the paper is ready to submit is always left to the PI ([`pi-queue.md`](../shared-references/pi-queue.md)); the loop never waits for it.
 - REVIEW_DOC: `review-stage/AUTO_REVIEW.md` (cumulative log) *(fall back to `./AUTO_REVIEW.md` for legacy projects)*
@@ -31,11 +31,11 @@ Autonomously iterate: review → implement fixes → re-review, until an indepen
 - **OUTPUT_DIR = `review-stage/`** — All review-stage outputs go here. Create the directory if it doesn't exist.
 - **HUMAN_CHECKPOINT = false** — When `true`, pause after each round's review (Phase B) and present the score + weaknesses to the user. Wait for user input before proceeding to Phase C. The user can: approve the suggested fixes, provide custom modification instructions, skip specific fixes, or stop the loop early. When `false` (default), the loop runs fully autonomously.
 - **COMPACT = false** — When `true`, (1) read `EXPERIMENT_LOG.md` and `findings.md` instead of parsing full logs on session recovery, (2) append key findings to `findings.md` after each round.
-- **REVIEWER_DIFFICULTY = medium** — Controls how adversarial the reviewer is. Three levels:
-  - `medium` (default): Current behavior — MCP-based review, the executor controls what context the reviewer sees.
-  - `hard`: Adds **Reviewer Memory** (the reviewer tracks its own suspicions across rounds) + **Debate Protocol** (the executor can rebut, the reviewer rules).
+- **REVIEWER_DIFFICULTY = hard** — Controls how adversarial the reviewer is. Three levels:
+  - `medium`: MCP-based review, the executor controls what context the reviewer sees.
+  - `hard` (default): Adds **Reviewer Memory** (the reviewer tracks its own suspicions across rounds) + **Debate Protocol** (the executor can rebut, the reviewer rules).
   - `nightmare`: Everything in `hard` + **The selected reviewer reads the repo directly** (`codex exec` on the Codex route) (the executor cannot filter what the reviewer sees) + **Adversarial Verification** (the reviewer independently checks if code matches claims).
-- **RENDER_HTML = true** — When `true` (default), auto-render `review-stage/AUTO_REVIEW.md` to HTML on loop termination via `/render-html`. Uses `--no-review` (the loop itself IS the cross-model review; the HTML is a structural conversion). Set `false` to skip, or pass `— render html: false`.
+- **RENDER_HTML = false** — When `true` (off by default), auto-render `review-stage/AUTO_REVIEW.md` to HTML on loop termination via `/render-html`. Uses `--no-review` (the loop itself IS the cross-model review; the HTML is a structural conversion). Enable with `— render html: true`.
 
 > ⚠️ **Nightmare + Manual incompatibility**: If `REVIEWER_BACKEND = manual` and `REVIEWER_DIFFICULTY = nightmare`, STOP with:
 > "difficulty: nightmare requires direct repository access and is not compatible with --reviewer: manual. Use difficulty: hard, or select a file-reading reviewer."
@@ -405,7 +405,7 @@ If REVIEWER_BACKEND = `copilot`, enforce opposite-family routing from the declar
 **If REVIEWER_BACKEND ∈ {codex, manual}:** use the backend-specific MCP call per the
 Reviewer Calling Convention above. The prompt text is the same regardless of backend.
 
-##### Medium (default) — MCP Review
+##### Medium — MCP Review
 
 Send comprehensive context to the independent reviewer using the selected backend.
 
@@ -467,7 +467,7 @@ mcp__codex__codex:
 
 If this is round 2+, use `mcp__codex__codex-reply` (codex) or `mcp__manual_review__review_reply` (manual) with the saved threadId.
 
-##### Hard — MCP Review + Reviewer Memory
+##### Hard (default) — MCP Review + Reviewer Memory
 
 Same as medium, but **prepend Reviewer Memory** to the prompt. Use the selected backend.
 
@@ -601,6 +601,8 @@ Then extract structured fields:
 - **Score** (numeric 1-10)
 - **Verdict** ("ready" / "almost" / "not ready")
 - **Action items** (ranked list of fixes)
+
+**Referee points.** Give every point a stable id in `review-stage/points.json` (a JSON list of `{"id", "round", "point", "severity", "recurs"}`; `recurs` lists the ids of the same point in earlier rounds). Answer each in `review-stage/responses.json` (`{"id", "action", "reason"}`, action `fixed`, `rejected` or `queued` per [`pi-queue.md`](../shared-references/pi-queue.md)); where `rka-aris` is installed, `rka-aris check dispositions --findings review-stage/points.json --responses review-stage/responses.json` must pass before the loop ends. Every reviewer prompt includes [`calibration.md`](../shared-references/calibration.md) unchanged.
 
 #### Phase B.5: Reviewer Memory Update
 
@@ -1036,11 +1038,13 @@ When loop ends (positive assessment or max rounds):
    - Estimate effort needed for each
    - Suggest whether to continue manually or pivot
 7. **Feishu notification** (if configured): Send `pipeline_done` with final score progression table
-8. **Render HTML view** (if `RENDER_HTML = true`, default): invoke `/render-html` on the cumulative review log:
+8. **Render HTML view** (only if `RENDER_HTML = true`; default `false`): invoke `/render-html` on the cumulative review log:
    ```
    /render-html "review-stage/AUTO_REVIEW.md" --no-review --state review-stage/REVIEW_STATE.json
    ```
    Pass `--state` explicitly (the helper does not auto-discover the sidecar). Drop the `--state` flag if `REVIEW_STATE.json` doesn't exist. HTML lands at `review-stage/AUTO_REVIEW.html` with embedded source SHA256. **Non-blocking**: if `/render-html` fails, log the error and continue — the HTML is a convenience, not a termination prerequisite. Skip if `RENDER_HTML = false`.
+
+9. **Fresh reading.** End with one reading of the final text by a reviewer that has seen nothing of the loop (a new thread, no memory, no earlier reviews). Scores are compared only within one thread: report this loop's scores by round in one table and the fresh reading's score in a separate table, and list recurring points on their own.
 
 ## Key Rules
 

@@ -243,6 +243,12 @@ fi
 
 # --- Determine run directory ---
 TODAY=$(date +%Y-%m-%d)
+# A round name, when one is set (ROUND, or the run directory a round runner exports
+# as RKA_ARIS_RUN_DIR), prefixes the run directory so two rounds on one day do not mix.
+ROUND_TAG="${ROUND:-}"
+[[ -z "$ROUND_TAG" && -n "${RKA_ARIS_RUN_DIR:-}" ]] && ROUND_TAG="$(basename "$RKA_ARIS_RUN_DIR")"
+ROUND_TAG="$(printf '%s' "$ROUND_TAG" | tr -c 'A-Za-z0-9._-' '_')"
+[[ -n "$ROUND_TAG" ]] && TODAY="${ROUND_TAG}_${TODAY}"
 TRACES_DIR=".aris/traces/${SKILL}"
 mkdir -p "$TRACES_DIR"
 

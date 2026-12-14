@@ -88,6 +88,8 @@ wandb-summary.json (if exists)
 **/config.yaml, **/args.json (experiment configs)
 ```
 
+**Freeze** the paper files and the bibliography into a snapshot and record each sha256 ([`audit-output.md`](../shared-references/audit-output.md) §1). The reviewer gets the snapshot paths, not the working files.
+
 **Exclude** (no summaries, no interpretations):
 ```
 EXPERIMENT_LOG.md, EXPERIMENT_TRACKER.md, AUTO_REVIEW*.md
@@ -170,10 +172,14 @@ mcp__codex__codex:
     - evidence_value: the actual number
     - status: exact_match | rounding_ok | ambiguous_mapping |
               missing_evidence | config_mismatch | aggregation_mismatch |
-              number_mismatch | scope_overclaim | unsupported_claim
+              number_mismatch | scope_overclaim | unsupported_claim |
+              understated_claim (a supported result hedged more than its evidence requires)
     - details: explanation if not exact_match
 
     Overall verdict: PASS | WARN | FAIL
+
+    [Append, unchanged: the text of shared-references/calibration.md, and the
+    output structure of shared-references/audit-output.md §2 for kind "claims".]
 ```
 
 ### Step 3: Write Report (Executor — Claude)
@@ -216,6 +222,8 @@ Parse the reviewer's response and write `PAPER_CLAIM_AUDIT.md`:
 
 Also write `PAPER_CLAIM_AUDIT.json` for machine consumption.
 
+**Graded exit.** The step ends on the graded result of `rka-aris check audit` on the audit-output file (no blocking status; each status to handle has a disposition), with ARIS's PASS / WARN / FAIL reported beside it. A later wording-only edit does not make the audit stale; a changed number, citation or reference does ([`audit-output.md`](../shared-references/audit-output.md) §3–4).
+
 ### Step 4: Print Summary
 
 ```
@@ -255,7 +263,7 @@ Same pattern as `/experiment-audit`:
 - `WARN` → print warning, continue, flag draft as "check numbers before submission"
 - `FAIL` → print alert, continue, but do NOT mark as submission-ready
 
-## Render HTML view (auto, when `RENDER_HTML = true`, default)
+## Render HTML view (only when `RENDER_HTML = true`; default `false`)
 
 After writing `paper/PAPER_CLAIM_AUDIT.md` and `paper/PAPER_CLAIM_AUDIT.json`, invoke `/render-html` on the audit report so the user has a readable HTML view of the verdict + per-claim breakdown:
 
@@ -267,7 +275,7 @@ Uses **full Codex review gate** (audit-class artifact — render-fidelity check 
 
 **Non-blocking**: if `/render-html` fails (helper missing, Codex MCP unavailable, file write error), log the failure and treat the skill as complete — the JSON + MD verdict files are the canonical outputs; the HTML view is a convenience for human readers.
 
-Skip if `RENDER_HTML = false` is set in the project's `CLAUDE.md` or passed as `— render html: false`.
+Off by default; enable with `RENDER_HTML = true` in the project's `CLAUDE.md` or `— render html: true`.
 
 ## Key Rules
 

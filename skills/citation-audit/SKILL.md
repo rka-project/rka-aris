@@ -63,7 +63,7 @@ The dangerous citation problems are **not** wildly fake citations — those are 
 - **STATE = `CITATION_AUDIT.json`** — Machine-readable verdict ledger consumable by downstream tools.
 - **AUTO_APPLY = `false`** — Detection only: the audit grades and reports, and changes no file of the paper. Set `true` (or pass `— apply: true`) to delegate Step 6.
 - **SOFT_ONLY = `false`** — When true (set via `— soft-only` / `— soft_only` flag), the audit runs all three layers normally but **forbids any `.bib` file mutation**. Findings that would otherwise mutate the bib (FIX / REPLACE / REMOVE) are translated into per-occurrence sentence-rewrite proposals against the citing `*.tex` files. Used by `/resubmit-pipeline` Phase 1 to honor the user's hard "freeze the bib" constraint.
-- **RENDER_HTML = true** — When `true` (default), auto-render `CITATION_AUDIT.md` to HTML after writing the report. Uses **full Codex review gate** (audit-class artifact — render-fidelity check matches the skill's cross-model audit invariant). Set `false` to skip, or pass `— render html: false`.
+- **RENDER_HTML = false** — When `true` (off by default), auto-render `CITATION_AUDIT.md` to HTML after writing the report. Uses **full Codex review gate** (audit-class artifact — render-fidelity check matches the skill's cross-model audit invariant). Enable with `— render html: true`.
 
 ## Workflow
 
@@ -74,6 +74,8 @@ Locate:
 - All `*.tex` files containing `\cite{...}` calls (typically `sec/` or `sections/`)
 
 If multiple bib files exist, audit each separately.
+
+Freeze the bib and the citing `*.tex` files into a snapshot and record each sha256 ([`audit-output.md`](../shared-references/audit-output.md) §1). Steps 2–3 read the snapshot, not the working files.
 
 ### Step 2: Extract all (cite-key, context) pairs
 
@@ -129,6 +131,8 @@ mcp__codex__codex:
     - REMOVE: entry is hallucinated or unsupportable
 
     Be honest. If you cannot verify online, say UNCERTAIN; do not guess.
+
+    [Append, unchanged: the text of shared-references/calibration.md.]
 ```
 
 Save the response to `.aris/traces/citation-audit/<date>_runNN/<key>.md` per the review-tracing protocol.
@@ -177,6 +181,8 @@ See "Submission Artifact Emission" for the full artifact (top-level
 fields `audit_skill`, `verdict`, `reason_code`, `summary`,
 `audited_input_hashes`, `trace_path`, `thread_id`, `reviewer_model`,
 `reviewer_reasoning`, `generated_at`, `details`).
+
+Also write the audit-output file for kind `citations` ([`audit-output.md`](../shared-references/audit-output.md) §2): one item per cited key with its verdict, a verbatim quote of one citing sentence, and the evidence URL. **Graded exit:** the step ends on the graded result of `rka-aris check audit` on that file (no `REMOVE`; each `FIX` and `REPLACE` has a disposition), with the top-level PASS / WARN / FAIL reported beside it. A later wording-only edit does not make the audit stale; a changed citation does.
 
 ### Step 5: Generate human-readable report
 
@@ -323,7 +329,7 @@ After each `mcp__codex__codex` reviewer call, save the trace following `shared-r
 - `.aris/traces/citation-audit/<date>_runNN/` (per-entry review traces)
 - Optional: applied fixes to `references.bib` + `sec/*.tex` (with `--apply` flag)
 - Optional: `details.uncited_entries` field in JSON + `## Uncited Entries (opt-in)` MD section (with `--uncited` flag; field absent and section omitted when flag is unset)
-- `CITATION_AUDIT.html` (when `RENDER_HTML = true`, default) — auto-rendered single-file HTML view via `/render-html "CITATION_AUDIT.md" --json "CITATION_AUDIT.json"`. Full review gate. Sidecar `.review.json` carries render-fidelity verdict. **Non-blocking**: if `/render-html` fails (helper missing, Codex MCP unavailable, file write error), log the failure and treat the audit as complete — the JSON + MD ledger are the canonical outputs.
+- `CITATION_AUDIT.html` (only when `RENDER_HTML = true`; default `false`) — auto-rendered single-file HTML view via `/render-html "CITATION_AUDIT.md" --json "CITATION_AUDIT.json"`. Full review gate. Sidecar `.review.json` carries render-fidelity verdict. **Non-blocking**: if `/render-html` fails (helper missing, Codex MCP unavailable, file write error), log the failure and treat the audit as complete — the JSON + MD ledger are the canonical outputs.
 
 ## Optional: Soft-Only Mode (— soft-only)
 

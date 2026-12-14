@@ -54,6 +54,8 @@ skill	research-wiki	ideation	-	跨生命周期研究知识库
 skill	wiki-enrich	ideation	research-wiki	补全 wiki 论文页 TODO
 skill	research-pipeline	ideation	idea-discovery,experiment-bridge,auto-review-loop,render-html	端到端总 pipeline:找 idea→实验→论文
 skill	research-review	review-loop	-	研究方案/结果批判性评审
+skill	design-review	review-loop	-	分析前的研究设计审查(审稿人视角)
+skill	positioning-review	review-loop	-	写作前的论文定位(讨论人视角)
 skill	auto-review-loop	review-loop	result-to-claim,training-check,render-html	外部模型多轮 review→修复循环
 skill	auto-review-loop-llm	review-loop	-	用任意 OpenAI 兼容 API 做 review
 skill	auto-review-loop-minimax	review-loop	-	用 MiniMax API 做 review

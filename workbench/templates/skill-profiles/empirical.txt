@@ -8,11 +8,13 @@ idea-creator
 research-review
 research-refine
 experiment-plan
+design-review
 analyze-results
 experiment-audit
 result-to-claim
 auto-review-loop
 kill-argument
+positioning-review
 paper-plan
 paper-write
 paper-compile

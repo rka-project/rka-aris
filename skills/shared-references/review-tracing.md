@@ -34,6 +34,7 @@ Do NOT trace: purely informational LLM calls (e.g., `codex exec` for code genera
 
 - `<skill-name>`: the ARIS skill that triggered this call (e.g., `auto-review-loop`)
 - `<YYYY-MM-DD>_run<NN>`: date + sequential run number (start from `01`)
+  - When a round name is set (`ROUND`, or the basename of `RKA_ARIS_RUN_DIR`), it prefixes the date: `<round>_<YYYY-MM-DD>_run<NN>`.
 - `<purpose>`: short kebab-case label (e.g., `round-1-review`, `critique`, `ideation`, `audit`, `patch-gate`)
 
 ## How to Trace
